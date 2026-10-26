@@ -13,7 +13,7 @@ from hunting.intel.models import Indicator, IntelBundle
 
 _FS_PREFIX = ("/etc/", "/bin/", "/usr/", "/tmp/", "/var/", "/proc/", "/dev/", "/home/", "/root/", "/opt/", "/sys/", "/lib", "/sbin/")
 _HTTP_CTX = re.compile(r"(?i)\b(get|post|put|delete|path|paths|url|uri|endpoint|curl|request|requests|http|https|route|href)\b")
-_PATH = re.compile(r"(?<![\w.:/\-])/[A-Za-z0-9_\-.~%@+/]{2,100}(?:\?[^\s'\"`<>)\]\\]{0,100})?")
+_PATH = re.compile(r"(?<![\w.:/\-<])/[A-Za-z0-9_\-.~%@+/]{2,100}(?:\?[^\s'\"`<>)\]\\]{0,100})?")
 _WINPATH = re.compile(r"\b[A-Za-z]:\\\\?[\w\\. \-]{3,100}")
 _UA = re.compile(r"(?i)user-agent['\"]?\s*[:=,]\s*['\"]([^'\"\n]{3,120})['\"]")
 _LOOKUP = re.compile(r"\$\{[^}\n]{3,100}\}")

@@ -88,7 +88,7 @@ vmware citrix fortinet oracle weblogic jboss wildfly iis w3wp httpd php-fpm mysq
 war jsp jspx aspx asp dll exe sh bat cgi servlet classloader getshell cmdshell
 whoami ipconfig ifconfig netstat tasklist systeminfo hostname uname nslookup dig ping traceroute certutil bitsadmin
 mshta rundll32 regsvr32 wmic wmi schtasks sudo chown mkfifo openssl crontab systemctl service-account sh zsh dash ksh
-debug debugging stacktrace stack exception handler listener controller bean mapping dispatcher endpoint-based parse parser logger
+dest src class classes prefix suffix webapps debug debugging stacktrace stack exception handler listener controller bean mapping dispatcher endpoint-based parse parser logger
 middleware framework library dependency gadget classpath bytecode reflection reflective lookup interpolation expression evaluation
 wscript cscript msbuild installutil forfiles psexec mimikatz cobaltstrike metasploit meterpreter nmap masscan
 """.split()

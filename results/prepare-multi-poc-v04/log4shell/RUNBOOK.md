@@ -1,6 +1,6 @@
 # Quy trình thực hiện từng bước — Kế hoạch săn CVE-2021-44228
 
-- Plan `hp-cve-2021-44228-361ea8a4` · vòng 1 · plan_digest `a2d86471f5839574eb97efe013e552d7`
+- Plan `hp-cve-2021-44228-b0355e2f` · vòng 1 · plan_digest `5163e4dd570dfdc8c69e7baa6d3784ca`
 - Quy trình có người trong vòng lặp: công cụ chỉ đưa ra đề xuất; mọi mục **Quyết định của người** do người trả lời.
 - Làm tuần tự, không bỏ bước, ghi lại phần **Ghi lại** trước khi sang bước sau.
 
@@ -324,7 +324,7 @@
 
 - [ ] Đã quyết định:  ____________  (người)  ____________  (thời điểm)
 
-## R19. Chạy L1-Q1: Tìm chuỗi lookup JNDI trong log ứng dụng, nơi ghi được cả header và body POST mà access log web bỏ sót *(tuỳ chọn: gợi ý của LLM)*
+## R19. Chạy L1-Q1: Tìm dấu hiệu lookup JNDI trong log ứng dụng để phát hiện cả các trường hợp payload chỉ nằm trong POST body hoặc header *(tuỳ chọn: gợi ý của LLM)*
 
 - [ ] CHỈ chạy nếu bạn đã chấp nhận gợi ý này của LLM ở bước R0; nếu không, bỏ qua bước này và ghi 'skipped'.
 - [ ] Mở queries.bound.spl, chạy đúng truy vấn L1-Q1 (nguồn app). Không sửa SPL: muốn sửa thì dừng và quay lại R0 để duyệt lại.
@@ -341,7 +341,7 @@
 - status là error hoặc timeout: ghi lại, không tự thử lại vô hạn
 - kết quả chạm trần 200 dòng: dừng giai đoạn, thu hẹp (cửa sổ, host, giá trị) rồi duyệt lại
 
-## R20. Chạy L1-Q2: Tìm lỗi lookup JNDI/class loading chứng tỏ ứng dụng đã thực sự cố gọi ra máy chủ ngoài *(tuỳ chọn: gợi ý của LLM)*
+## R20. Chạy L1-Q2: Tìm stack trace hoặc thông báo lỗi liên quan JndiLookup - dấu hiệu ứng dụng đã cố xử lý lookup JNDI (kể cả khi đã vá hoặc bị chặn mạng) *(tuỳ chọn: gợi ý của LLM)*
 
 - [ ] CHỈ chạy nếu bạn đã chấp nhận gợi ý này của LLM ở bước R0; nếu không, bỏ qua bước này và ghi 'skipped'.
 - [ ] Mở queries.bound.spl, chạy đúng truy vấn L1-Q2 (nguồn app). Không sửa SPL: muốn sửa thì dừng và quay lại R0 để duyệt lại.
@@ -358,7 +358,7 @@
 - status là error hoặc timeout: ghi lại, không tự thử lại vô hạn
 - kết quả chạm trần 200 dòng: dừng giai đoạn, thu hẹp (cửa sổ, host, giá trị) rồi duyệt lại
 
-## R21. Cổng L1: đánh giá giai đoạn 'Payload JNDI lộ trong log ứng dụng Java' *(tuỳ chọn: gợi ý của LLM)*
+## R21. Cổng L1: đánh giá giai đoạn 'Payload JNDI xuất hiện trong log ứng dụng (Log4j ghi lại chuỗi lookup)' *(tuỳ chọn: gợi ý của LLM)*
 
 - [ ] Đối chiếu kết quả các truy vấn của giai đoạn với phần 'Điểm dừng' của giai đoạn trong plan.md.
 - [ ] Ghi nhận kết luận của người chạy (có / không có dấu hiệu, lý do) trước khi sang giai đoạn kế tiếp.
@@ -374,7 +374,7 @@
 
 - [ ] Đã quyết định:  ____________  (người)  ____________  (thời điểm)
 
-## R22. Chạy L2-Q1: Phát hiện máy chủ nội bộ mở kết nối ra ngoài tới cổng LDAP/RMI không chuẩn - dấu hiệu lookup JNDI đã được thực thi *(tuỳ chọn: gợi ý của LLM)*
+## R22. Chạy L2-Q1: Phát hiện máy chủ nội bộ mở kết nối ra ngoài tới cổng LDAP/RMI không phải domain controller của tổ chức - dấu hiệu tải payload từ server của kẻ tấn công *(tuỳ chọn: gợi ý của LLM)*
 
 - [ ] CHỈ chạy nếu bạn đã chấp nhận gợi ý này của LLM ở bước R0; nếu không, bỏ qua bước này và ghi 'skipped'.
 - [ ] Mở queries.bound.spl, chạy đúng truy vấn L2-Q1 (nguồn network). Không sửa SPL: muốn sửa thì dừng và quay lại R0 để duyệt lại.
@@ -391,10 +391,10 @@
 - status là error hoặc timeout: ghi lại, không tự thử lại vô hạn
 - kết quả chạm trần 200 dòng: dừng giai đoạn, thu hẹp (cửa sổ, host, giá trị) rồi duyệt lại
 
-## R23. Chạy L2-Q2: Phát hiện việc tải tệp .class hoặc jar lạ từ Internet - bước lấy mã thực thi sau lookup thành công *(tuỳ chọn: gợi ý của LLM)*
+## R23. Chạy L2-Q2: Phát hiện kết nối đi ra ngoài tới cổng listener reverse shell từ máy chủ ứng dụng Java - dấu hiệu khai thác thành công *(tuỳ chọn: gợi ý của LLM)*
 
 - [ ] CHỈ chạy nếu bạn đã chấp nhận gợi ý này của LLM ở bước R0; nếu không, bỏ qua bước này và ghi 'skipped'.
-- [ ] Mở queries.bound.spl, chạy đúng truy vấn L2-Q2 (nguồn proxy). Không sửa SPL: muốn sửa thì dừng và quay lại R0 để duyệt lại.
+- [ ] Mở queries.bound.spl, chạy đúng truy vấn L2-Q2 (nguồn network). Không sửa SPL: muốn sửa thì dừng và quay lại R0 để duyệt lại.
 - [ ] Chạy riêng từng truy vấn, đợi xong rồi mới chạy cái kế tiếp (không chạy song song nhiều truy vấn).
 - [ ] Nếu chạy quá 300 giây: huỷ job và ghi status=timeout.
 
@@ -408,7 +408,7 @@
 - status là error hoặc timeout: ghi lại, không tự thử lại vô hạn
 - kết quả chạm trần 200 dòng: dừng giai đoạn, thu hẹp (cửa sổ, host, giá trị) rồi duyệt lại
 
-## R24. Cổng L2: đánh giá giai đoạn 'Egress tới máy chủ LDAP/RMI của kẻ tấn công và tải class từ xa' *(tuỳ chọn: gợi ý của LLM)*
+## R24. Cổng L2: đánh giá giai đoạn 'Kết nối đi ra ngoài tới LDAP/RMI và listener của kẻ tấn công' *(tuỳ chọn: gợi ý của LLM)*
 
 - [ ] Đối chiếu kết quả các truy vấn của giai đoạn với phần 'Điểm dừng' của giai đoạn trong plan.md.
 - [ ] Ghi nhận kết luận của người chạy (có / không có dấu hiệu, lý do) trước khi sang giai đoạn kế tiếp.

@@ -1,8 +1,8 @@
 # Kế hoạch săn: Kế hoạch săn CVE-2021-44228
 
-- **Plan ID:** `hp-cve-2021-44228-361ea8a4` · vòng 1
-- **Tạo lúc:** 2026-10-20T08:40:38Z · model `deepseek-flash` · PEAK Assistant: không
-- **plan_digest:** `a2d86471f5839574eb97efe013e552d7` · **core_digest:** `ab80eec67e447ac128e4e4453c0f4219` (core_digest không đổi dù dùng model nào; plan_digest phải được chép vào kết quả khi gửi lại)
+- **Plan ID:** `hp-cve-2021-44228-b0355e2f` · vòng 1
+- **Tạo lúc:** 2026-10-26T03:21:04Z · model `deepseek-flash` · PEAK Assistant: không
+- **plan_digest:** `5163e4dd570dfdc8c69e7baa6d3784ca` · **core_digest:** `ab80eec67e447ac128e4e4453c0f4219` (core_digest không đổi dù dùng model nào; plan_digest phải được chép vào kết quả khi gửi lại)
 - **Quy trình thực hiện từng bước:** xem `RUNBOOK.md`. Công cụ chỉ đề xuất; mọi cổng duyệt do người quyết định.
 - **Phạm vi của bản kế hoạch này:** chỉ giai đoạn **Prepare**. Không truy cập hệ thống nội bộ, không chạy PoC; các truy vấn dưới đây do đội Execute chạy trên dữ liệu của họ.
 
@@ -14,9 +14,9 @@ Giả sử PoC công khai của CVE-2021-44228 được dùng để tấn công 
 
 - **CVE:** CVE-2021-44228 · mức CRITICAL (10.0) · **CISA KEV: đã bị khai thác ngoài thực tế**
 - **Mô tả:** Apache Log4j2 2.0-beta9 through 2.15.0 (excluding security releases 2.12.2, 2.12.3, and 2.3.1) JNDI features used in configuration, log messages, and parameters do not protect against attacker controlled LDAP and other JNDI related endpoints. An attacker who can control log messages or log message parameters can execute arbitrary code loaded from LDAP servers when message lookup substitution is enabled. From log4j 2.15.0, this behavior has been disabled by default. From version 2.16.0 (along with 2.12.2, 2.12.3, and 2.3.1), this functionality has been completely removed. Note that this vulnera
-- **PoC:** [fullhunt/log4j-scan](https://github.com/fullhunt/log4j-scan) · 3,428 sao
+- **PoC:** [fullhunt/log4j-scan](https://github.com/fullhunt/log4j-scan) · 3,424 sao
 - **PoC:** [NCSC-NL/log4shell](https://github.com/NCSC-NL/log4shell) · 1,882 sao · đã lưu trữ (archived)
-- **PoC:** [kozmer/log4j-shell-poc](https://github.com/kozmer/log4j-shell-poc) · 1,847 sao · đã lưu trữ (archived)
+- **PoC:** [kozmer/log4j-shell-poc](https://github.com/kozmer/log4j-shell-poc) · 1,846 sao · đã lưu trữ (archived)
 - ⚠ NCSC-NL/log4shell is archived
 - ⚠ kozmer/log4j-shell-poc is archived
 
@@ -161,33 +161,33 @@ Hoạt động hợp lệ có thể khớp: Quản trị viên hoặc tác vụ 
 - khi có ≥ 1 kết quả → chuyển IR — Có dấu hiệu khai thác thành công: dừng mở rộng, chuyển IR kèm bằng chứng.
 - khi không có kết quả → tiếp tục — Không thấy trong dữ liệu đã quét; vẫn phải xét độ phủ nguồn.
 
-### L1 — Payload JNDI lộ trong log ứng dụng Java  ⟵ GỢI Ý CỦA LLM (chỉ chạy nếu người duyệt chấp nhận)
+### L1 — Payload JNDI xuất hiện trong log ứng dụng (Log4j ghi lại chuỗi lookup)  ⟵ GỢI Ý CỦA LLM (chỉ chạy nếu người duyệt chấp nhận)
 
 *Giai đoạn:* `initial_access` · ATT&CK: T1190 · *ý nghĩa:* dấu hiệu nỗ lực khai thác
 
-Khi kẻ tấn công gửi chuỗi ${jndi:...} vào header, tham số URL hoặc body POST, chính tầng Log4j/ứng dụng Java sẽ ghi lại nguyên văn chuỗi đó vào log ứng dụng (kể cả khi request bị WAF chặn hoặc không thành công). Đây là nguồn duy nhất nhìn thấy body POST và phần lớn header - những thứ access log của web server không ghi. Sau khi lookup thất bại, log còn chứa stack trace javax.naming (CommunicationException, NameNotFoundException) do ứng dụng cố kết nối tới máy chủ LDAP/RMI của kẻ tấn công.
+Khi tham số, header hoặc body chứa chuỗi lookup bị Log4j2 ghi log, chính thư viện Log4j sẽ ghi nguyên văn payload vào file log ứng dụng (catalina.out, application log, log ghi ra màn hình của ứng dụng). Đây là nơi duy nhất thấy được payload nằm trong POST body hoặc header mà access log của web server không ghi lại. Kẻ tấn công gửi các biến thể obfuscated như chuỗi jndi lồng nhau, dùng lower, dùng các khối j${k8s:k5:-ND} để vượt WAF, nên log ứng dụng thường chứa cả payload gốc lẫn payload đã biến đổi.
 
 | Dấu vết | Giá trị | Nguồn gốc |
 |---|---|---|
 | log_message | `${jndi:` | có trong PoC |
-| log_message | `javax.naming` | suy luận (không thấy nguyên văn trong PoC) |
-| file_name | `JndiLookup.class` | có trong PoC |
+| log_message | `${lower:` | có trong PoC |
+| log_message | `JndiLookup` | có trong PoC |
 
-**L1-Q1** — Tìm chuỗi lookup JNDI trong log ứng dụng, nơi ghi được cả header và body POST mà access log web bỏ sót (nguồn `app`, có chuỗi lấy từ PoC)
-
-```spl
-search index={{INDEX_APP}} earliest={{EARLIEST}} latest={{LATEST}} _raw="*${jndi:*" | stats count by host, source, sourcetype | head {{MAX_ROWS}}
-```
-Trường kỳ vọng: host, source, sourcetype
-Hoạt động hợp lệ có thể khớp: Có thể trùng với hoạt động quét lỗ hổng đã được phép, kiểm thử xâm nhập của đơn vị bảo mật, hoặc lập trình viên thử nghiệm tính năng lookup. Một số framework ghi log đã URL-encode nên cần tìm thêm biến thể %24%7Bjndi; log ứng dụng có thể bị đẩy vào index khác nhau tùy cấu hình.
-
-**L1-Q2** — Tìm lỗi lookup JNDI/class loading chứng tỏ ứng dụng đã thực sự cố gọi ra máy chủ ngoài (nguồn `app`, có chuỗi lấy từ PoC)
+**L1-Q1** — Tìm dấu hiệu lookup JNDI trong log ứng dụng để phát hiện cả các trường hợp payload chỉ nằm trong POST body hoặc header (nguồn `app`, có chuỗi lấy từ PoC)
 
 ```spl
-search index={{INDEX_APP}} earliest={{EARLIEST}} latest={{LATEST}} (_raw="*javax.naming*" OR _raw="*JndiLookup*") | stats count by host, source, sourcetype | head {{MAX_ROWS}}
+search index={{INDEX_APP}} earliest={{EARLIEST}} latest={{LATEST}} _raw="*jndi:*" | stats count by host, source | head {{MAX_ROWS}}
 ```
-Trường kỳ vọng: host, source, sourcetype
-Hoạt động hợp lệ có thể khớp: Ứng dụng dùng JNDI hợp lệ (LDAP/AD, nguồn dữ liệu) có thể sinh javax.naming khi máy chủ LDAP nội bộ gián đoạn; thông báo vá lỗi nhắc tới JndiLookup.class cũng khớp. Cần xem dest/host và thời điểm để loại trừ sự cố hạ tầng.
+Trường kỳ vọng: host, source, count
+Hoạt động hợp lệ có thể khớp: Các bài kiểm tra bảo mật nội bộ, scanner của team security, hoặc log của chính ứng dụng in ra cấu hình/tài liệu có chứa chuỗi mẫu JNDI cũng khớp. Cần đối chiếu thời điểm và nguồn gửi nếu xác định được.
+
+**L1-Q2** — Tìm stack trace hoặc thông báo lỗi liên quan JndiLookup - dấu hiệu ứng dụng đã cố xử lý lookup JNDI (kể cả khi đã vá hoặc bị chặn mạng) (nguồn `app`, có chuỗi lấy từ PoC)
+
+```spl
+search index={{INDEX_APP}} earliest={{EARLIEST}} latest={{LATEST}} _raw="*JndiLookup*" | stats count by host, source, sourcetype | head {{MAX_ROWS}}
+```
+Trường kỳ vọng: host, source, sourcetype, count
+Hoạt động hợp lệ có thể khớp: Một số bản Log4j in cảnh báo JndiLookup khi khởi động hoặc khi tắt tính năng lookup; các lần nâng cấp, vá lỗi và khởi động lại hợp lệ cũng tạo ra các dòng này.
 
 **Điểm dừng:**
 - khi nguồn không có dữ liệu → bổ sung telemetry — Nguồn dữ liệu không có sự kiện nào trong cửa sổ: dừng giai đoạn này; kết quả rỗng KHÔNG có nghĩa là sạch.
@@ -197,34 +197,34 @@ Hoạt động hợp lệ có thể khớp: Ứng dụng dùng JNDI hợp lệ (
 - khi có ≥ 1 kết quả → tiếp tục — Có nỗ lực khớp PoC (chưa chứng minh thành công): ghi nhận, sang giai đoạn sau và pivot theo giá trị quan sát được.
 - khi không có kết quả → tiếp tục — Không thấy nỗ lực khớp PoC trong cửa sổ.
 
-### L2 — Egress tới máy chủ LDAP/RMI của kẻ tấn công và tải class từ xa  ⟵ GỢI Ý CỦA LLM (chỉ chạy nếu người duyệt chấp nhận)
+### L2 — Kết nối đi ra ngoài tới LDAP/RMI và listener của kẻ tấn công  ⟵ GỢI Ý CỦA LLM (chỉ chạy nếu người duyệt chấp nhận)
 
-*Giai đoạn:* `command_and_control` · ATT&CK: T1190, T1105, T1071 · *ý nghĩa:* dấu hiệu thành công / hậu khai thác
+*Giai đoạn:* `command_and_control` · ATT&CK: T1190, T1071, T1571 · *ý nghĩa:* dấu hiệu thành công / hậu khai thác
 
-Sau khi payload ${jndi:ldap://...} được xử lý, tiến trình Java của dịch vụ bị lỗi mở kết nối ra ngoài tới máy chủ LDAP/RMI của kẻ tấn công (thường cổng 1389 hoặc 1099) rồi tải class độc hại (Exploit.class, jar marshalsec) qua HTTP để thực thi. Đây là bước hậu khai thác mà core plan chưa phủ: core chỉ soi DNS/proxy theo domain OAST, không soi luồng mạng ra cổng LDAP/RMI bất thường và không soi việc tải tệp .class.
+Sau khi payload được xử lý, tiến trình Java của ứng dụng bị khai thác mở kết nối ra ngoài tới server LDAP/RMI của kẻ tấn công (thường cổng 1389 hoặc 1099), tải class độc hại qua HTTP và sau đó mở kết nối reverse shell về listener (ví dụ cổng 9001). Log DNS và proxy không phủ hết các trường hợp này vì kẻ tấn công có thể dùng IP trực tiếp hoặc miền riêng; log flow/firewall của network là nơi thấy được luồng kết nối thực tế.
 
 | Dấu vết | Giá trị | Nguồn gốc |
 |---|---|---|
-| network | `dest_port 1389` | suy luận (không thấy nguyên văn trong PoC) |
-| network | `dest_port 1099` | suy luận (không thấy nguyên văn trong PoC) |
+| network | `dest_port=1389` | suy luận (không thấy nguyên văn trong PoC) |
+| network | `dest_port=1099` | suy luận (không thấy nguyên văn trong PoC) |
+| network | `dest_port=9001` | suy luận (không thấy nguyên văn trong PoC) |
 | url_scheme | `ldap://` | có trong PoC |
-| file_name | `Exploit.class` | suy luận (không thấy nguyên văn trong PoC) |
 
-**L2-Q1** — Phát hiện máy chủ nội bộ mở kết nối ra ngoài tới cổng LDAP/RMI không chuẩn - dấu hiệu lookup JNDI đã được thực thi (nguồn `network`)
-
-```spl
-search index={{INDEX_NETWORK}} earliest={{EARLIEST}} latest={{LATEST}} (dest_port=1389 OR dest_port=1099) | stats count by src, dest, dest_port, transport, action | head {{MAX_ROWS}}
-```
-Trường kỳ vọng: src, dest, dest_port, transport, action
-Hoạt động hợp lệ có thể khớp: Một số ứng dụng Java dùng RMI/JMX nội bộ trên 1099, công cụ giám sát hoặc máy chủ LDAP phòng lab dùng 1389; cần kiểm tra dest là hạ tầng nội bộ hay IP/domain lạ, và chỉ tin khi src là máy chủ chạy dịch vụ Java.
-
-**L2-Q2** — Phát hiện việc tải tệp .class hoặc jar lạ từ Internet - bước lấy mã thực thi sau lookup thành công (nguồn `proxy`, có chuỗi lấy từ PoC)
+**L2-Q1** — Phát hiện máy chủ nội bộ mở kết nối ra ngoài tới cổng LDAP/RMI không phải domain controller của tổ chức - dấu hiệu tải payload từ server của kẻ tấn công (nguồn `network`, có chuỗi lấy từ PoC)
 
 ```spl
-search index={{INDEX_PROXY}} earliest={{EARLIEST}} latest={{LATEST}} (url="*.class" OR url="*marshalsec*") status=200 | stats count by src, dest, url | head {{MAX_ROWS}}
+search index={{INDEX_NETWORK}} earliest={{EARLIEST}} latest={{LATEST}} dest_port=1389 OR dest_port=1099 OR dest_port=1388 action="allowed" | stats count by src, dest, dest_port | head {{MAX_ROWS}}
 ```
-Trường kỳ vọng: src, dest, url, status
-Hoạt động hợp lệ có thể khớp: Ứng dụng Java, Maven/Gradle, ứng dụng nhúng hoặc công cụ quản trị có thể tải .class/jar hợp lệ từ kho lưu trữ nội bộ hoặc CDN; cần đối chiếu domain đích với danh sách nguồn tin cậy và thời điểm trùng với sự kiện bất thường trước đó. Nếu lưu lượng ra ngoài không qua proxy thì tìm kiếm này không thấy gì.
+Trường kỳ vọng: src, dest, dest_port, count
+Hoạt động hợp lệ có thể khớp: Các công cụ quản trị danh bạ, ứng dụng Java dùng LDAP tới dịch vụ thư mục nội bộ, hoặc kết nối kiểm thử tới phòng lab cũng dùng các cổng này. Cần kiểm tra dest có thuộc dải IP nội bộ và có phải domain controller đã biết hay không.
+
+**L2-Q2** — Phát hiện kết nối đi ra ngoài tới cổng listener reverse shell từ máy chủ ứng dụng Java - dấu hiệu khai thác thành công (nguồn `network`, có chuỗi lấy từ PoC)
+
+```spl
+search index={{INDEX_NETWORK}} earliest={{EARLIEST}} latest={{LATEST}} dest_port=9001 action="allowed" | stats count by src, dest, dest_port, bytes_out, bytes_in | head {{MAX_ROWS}}
+```
+Trường kỳ vọng: src, dest, dest_port, bytes_out, bytes_in, count
+Hoạt động hợp lệ có thể khớp: Một số ứng dụng nội bộ, dịch vụ sao lưu dữ liệu hoặc công cụ giám sát có thể dùng cổng cao 9001 hợp lệ; cần đối chiếu danh sách dịch vụ đã được phê duyệt và kiểm tra luồng dữ liệu hai chiều kéo dài bất thường.
 
 **Điểm dừng:**
 - khi nguồn không có dữ liệu → bổ sung telemetry — Nguồn dữ liệu không có sự kiện nào trong cửa sổ: dừng giai đoạn này; kết quả rỗng KHÔNG có nghĩa là sạch.

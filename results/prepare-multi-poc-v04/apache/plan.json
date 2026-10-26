@@ -1,0 +1,924 @@
+{
+  "schema_version": "1",
+  "plan_id": "hp-cve-2021-41773-9c580a1a",
+  "iteration": 1,
+  "parent_plan_id": null,
+  "title": "Kế hoạch săn CVE-2021-41773",
+  "hypothesis": "Giả sử PoC công khai của CVE-2021-41773 được dùng để tấn công hệ thống của chúng ta; kiểm tra xem hệ thống có dấu hiệu bị khai thác không.",
+  "applicability": {
+    "products": [
+      "apache:http_server",
+      "fedoraproject:fedora",
+      "netapp:cloud_backup",
+      "oracle:instantis_enterprisetrack"
+    ],
+    "affected_versions": [
+      "apache:http_server 2.4.49",
+      "fedoraproject:fedora 34",
+      "fedoraproject:fedora 35",
+      "oracle:instantis_enterprisetrack 17.1",
+      "oracle:instantis_enterprisetrack 17.2",
+      "oracle:instantis_enterprisetrack 17.3",
+      "netapp:cloud_backup all versions"
+    ],
+    "preconditions": [
+      "Hệ thống chạy sản phẩm và phiên bản bị ảnh hưởng nêu trên, và dịch vụ có thể được kẻ tấn công truy cập tới."
+    ],
+    "not_applicable_if": [
+      "Sản phẩm không có trong hệ thống, đã vá lên phiên bản không bị ảnh hưởng, hoặc dịch vụ không thể truy cập từ nguồn tấn công."
+    ]
+  },
+  "stages": [
+    {
+      "stage_id": "S2",
+      "name": "Gửi payload khai thác",
+      "phase": "initial_access",
+      "technique_ids": [
+        "T1190"
+      ],
+      "significance": "indicator",
+      "description": "Yêu cầu chứa chuỗi payload, tham số hoặc header đặc trưng của PoC. Chứng minh có nỗ lực khai thác, chưa chứng minh thành công.",
+      "observables": [
+        {
+          "kind": "http_path",
+          "value": "/cgi-bin/.%2e/%2e%2e/%2e%2e/%2e%2e/%2e%2e/%2e%2e/%2e%2e/%2e%2e/%2e%2e/%2e%2e/bin/sh",
+          "basis": "from_poc",
+          "note": ""
+        }
+      ],
+      "data_sources": [
+        "web"
+      ],
+      "queries": [
+        {
+          "query_id": "S2-Q1",
+          "purpose": "Yêu cầu chứa chuỗi payload / tham số / header đặc trưng của PoC",
+          "data_source": "web",
+          "language": "spl",
+          "spl": "search index={{INDEX_WEB}} earliest={{EARLIEST}} latest={{LATEST}} _raw=\"*/cgi-bin/.%2e/%2e%2e/%2e%2e/%2e%2e/%2e%2e/%2e%2e/%2e%2e/%2e%2e/%2e%2e/%2e%2e/bin/sh*\" | stats count by src, dest, uri_path | head {{MAX_ROWS}}",
+          "expected_fields": [
+            "src",
+            "dest",
+            "uri_path",
+            "count"
+          ],
+          "benign_notes": "Nhật ký truy cập web thường không ghi thân POST và hầu hết header: kết quả rỗng ở đây KHÔNG loại trừ khai thác qua các kênh đó. Công cụ quét an ninh hợp lệ của tổ chức cũng có thể gửi cùng chuỗi.",
+          "role": "detect",
+          "grounded": true,
+          "origin": "core"
+        }
+      ],
+      "depends_on": [],
+      "stop_conditions": [
+        {
+          "when": "no_data",
+          "threshold": null,
+          "action": "collect_data",
+          "note": "Nguồn dữ liệu không có sự kiện nào trong cửa sổ: dừng giai đoạn này; kết quả rỗng KHÔNG có nghĩa là sạch."
+        },
+        {
+          "when": "truncated",
+          "threshold": null,
+          "action": "narrow",
+          "note": "Chạm trần 200 dòng: thu hẹp (cửa sổ, host, giá trị) rồi chạy lại, không nới rộng."
+        },
+        {
+          "when": "error",
+          "threshold": null,
+          "action": "stop_stage",
+          "note": "Lỗi hoặc quá thời gian: báo cho người vận hành, không tự thử lại vô hạn."
+        },
+        {
+          "when": "budget_exceeded",
+          "threshold": null,
+          "action": "stop_plan",
+          "note": "Hết ngân sách truy vấn hoặc thời gian: dừng toàn kế hoạch và báo phần đã làm."
+        },
+        {
+          "when": "hits_ge",
+          "threshold": 1,
+          "action": "continue",
+          "note": "Có nỗ lực khớp PoC (chưa chứng minh thành công): ghi nhận, sang giai đoạn sau và pivot theo giá trị quan sát được."
+        },
+        {
+          "when": "zero_hits",
+          "threshold": null,
+          "action": "continue",
+          "note": "Không thấy nỗ lực khớp PoC trong cửa sổ."
+        }
+      ],
+      "origin": "core"
+    },
+    {
+      "stage_id": "S3",
+      "name": "Dấu hiệu thành công và hậu khai thác",
+      "phase": "execution",
+      "technique_ids": [
+        "T1059",
+        "T1071",
+        "T1505.003"
+      ],
+      "significance": "impact",
+      "description": "Dịch vụ bị khai thác kết nối ra ngoài (DNS/HTTP tới tên miền out-of-band), tạo tiến trình con bất thường hoặc có tệp thực thi mới (webshell). Mọi kết quả khớp cần người săn xem ngay.",
+      "observables": [
+        {
+          "kind": "command",
+          "value": "curl",
+          "basis": "from_poc",
+          "note": ""
+        }
+      ],
+      "data_sources": [
+        "endpoint"
+      ],
+      "queries": [
+        {
+          "query_id": "S3-Q1",
+          "purpose": "Tiến trình con bất thường của dịch vụ bị tấn công (máy chủ web)",
+          "data_source": "endpoint",
+          "language": "spl",
+          "spl": "search index={{INDEX_ENDPOINT}} earliest={{EARLIEST}} latest={{LATEST}} parent_process_name IN (\"httpd\",\"apache2\",\"nginx\") process_name IN (\"curl\",\"sh\",\"bash\",\"dash\",\"zsh\",\"cmd.exe\",\"powershell.exe\",\"pwsh.exe\",\"whoami\",\"wget\",\"nc\",\"ncat\") | stats count min(_time) as first_seen max(_time) as last_seen by dest, user, parent_process_name, process_name, process | head {{MAX_ROWS}}",
+          "expected_fields": [
+            "dest",
+            "user",
+            "parent_process_name",
+            "process_name",
+            "process",
+            "count"
+          ],
+          "benign_notes": "Quản trị viên hoặc tác vụ bảo trì mở shell từ dịch vụ; so với tiến trình cha và thời điểm. Họ tiến trình cha suy ra từ tên sản phẩm trong CVE: kiểm tra đúng tên tiến trình ở môi trường của bạn.",
+          "role": "detect",
+          "grounded": true,
+          "origin": "core"
+        }
+      ],
+      "depends_on": [
+        "S2"
+      ],
+      "stop_conditions": [
+        {
+          "when": "no_data",
+          "threshold": null,
+          "action": "collect_data",
+          "note": "Nguồn dữ liệu không có sự kiện nào trong cửa sổ: dừng giai đoạn này; kết quả rỗng KHÔNG có nghĩa là sạch."
+        },
+        {
+          "when": "truncated",
+          "threshold": null,
+          "action": "narrow",
+          "note": "Chạm trần 200 dòng: thu hẹp (cửa sổ, host, giá trị) rồi chạy lại, không nới rộng."
+        },
+        {
+          "when": "error",
+          "threshold": null,
+          "action": "stop_stage",
+          "note": "Lỗi hoặc quá thời gian: báo cho người vận hành, không tự thử lại vô hạn."
+        },
+        {
+          "when": "budget_exceeded",
+          "threshold": null,
+          "action": "stop_plan",
+          "note": "Hết ngân sách truy vấn hoặc thời gian: dừng toàn kế hoạch và báo phần đã làm."
+        },
+        {
+          "when": "hits_ge",
+          "threshold": 1,
+          "action": "escalate",
+          "note": "Có dấu hiệu khai thác thành công: dừng mở rộng, chuyển IR kèm bằng chứng."
+        },
+        {
+          "when": "zero_hits",
+          "threshold": null,
+          "action": "continue",
+          "note": "Không thấy trong dữ liệu đã quét; vẫn phải xét độ phủ nguồn."
+        }
+      ],
+      "origin": "core"
+    },
+    {
+      "stage_id": "L1",
+      "name": "Trinh sát và đọc tệp ngoài DocumentRoot bằng path traversal trên Apache 2.4.49",
+      "phase": "reconnaissance",
+      "technique_ids": [
+        "T1190",
+        "T1083"
+      ],
+      "significance": "indicator",
+      "description": "Trước khi chạy lệnh, kẻ tấn công gửi các yêu cầu path traversal đã mã hóa (biến dấu chấm thành %2e) để thoát khỏi thư mục Alias và đọc tệp ngoài DocumentRoot, ví dụ /icons/.%2e/%2e%2e/%2e%2e/%2e%2e/etc/passwd, hoặc dùng biến thể mã hóa kép của CVE-2021-42013. Đây là cùng một chiến dịch với payload RCE mà core chỉ bắt ở đường dẫn /cgi-bin/.../bin/sh, nên bước dò quét và đọc tệp này thường xuất hiện sớm hơn và ở cả nhật ký lỗi của Apache, nơi URI traversal bị từ chối vẫn được ghi lại.",
+      "observables": [
+        {
+          "kind": "http_path",
+          "value": "/icons/.%2e/%2e%2e/%2e%2e/%2e%2e/etc/passwd",
+          "basis": "from_poc",
+          "note": "Biến thể LFI đọc /etc/passwd trong PoC blasty"
+        },
+        {
+          "kind": "uri_pattern",
+          "value": ".%2e",
+          "basis": "from_poc",
+          "note": "Chuỗi traversal đã mã hóa, có thể lặp nhiều lần hoặc mã hóa kép"
+        },
+        {
+          "kind": "log_message",
+          "value": "AH00126",
+          "basis": "inferred",
+          "note": "Thông báo Invalid URI trong error log của Apache khi URI traversal bị từ chối"
+        },
+        {
+          "kind": "file_path",
+          "value": "/etc/passwd",
+          "basis": "from_poc",
+          "note": "Mục tiêu đọc tệp điển hình để xác nhận lỗ hổng"
+        }
+      ],
+      "data_sources": [
+        "app",
+        "web"
+      ],
+      "queries": [
+        {
+          "query_id": "L1-Q1",
+          "purpose": "Tìm các yêu cầu LFI dùng thư mục /icons/ làm điểm neo traversal (khác với payload RCE qua /cgi-bin/ trong core) và thống kê theo nguồn, đích, mã trạng thái",
+          "data_source": "web",
+          "language": "spl",
+          "spl": "search index={{INDEX_WEB}} earliest={{EARLIEST}} latest={{LATEST}} _raw=\"*/icons/.%2e/*\" | stats count by src, dest, status | head {{MAX_ROWS}}",
+          "expected_fields": [
+            "src",
+            "dest",
+            "status",
+            "count"
+          ],
+          "benign_notes": "Có thể trùng với công cụ quét lỗ hổng do chính đội bảo mật chạy, hoặc với proxy/chuẩn hóa URL nội bộ vô tình tạo chuỗi .%2e. Cần đối chiếu src với dải quét đã được phép và xem thời điểm có trùng với S2 hay không. Nhật ký truy cập web không ghi body của POST nên không thấy nội dung lệnh.",
+          "role": "detect",
+          "grounded": true,
+          "origin": "llm"
+        },
+        {
+          "query_id": "L1-Q2",
+          "purpose": "Tìm dấu vết traversal trong nhật ký lỗi của Apache (nguồn app mà core chưa dùng), nơi URI bị từ chối vẫn được ghi kể cả khi không có bản ghi access log tương ứng",
+          "data_source": "app",
+          "language": "spl",
+          "spl": "search index={{INDEX_APP}} earliest={{EARLIEST}} latest={{LATEST}} _raw=\"*%2e%2e*\" | stats count by host, sourcetype | head {{MAX_ROWS}}",
+          "expected_fields": [
+            "host",
+            "sourcetype",
+            "count"
+          ],
+          "benign_notes": "Chuỗi %2e%2e có thể xuất hiện trong nhật ký ứng dụng hợp lệ khi tham số URL được mã hóa hợp lệ, hoặc do trình thu thập nội dung hay ứng dụng khách gửi đường dẫn sai. Nếu index app có chứa cả nhật ký truy cập thì kết quả sẽ trùng một phần với truy vấn web; cần kiểm tra trường phân loại nguồn để loại nhiễu.",
+          "role": "detect",
+          "grounded": true,
+          "origin": "llm"
+        }
+      ],
+      "depends_on": [],
+      "stop_conditions": [
+        {
+          "when": "no_data",
+          "threshold": null,
+          "action": "collect_data",
+          "note": "Nguồn dữ liệu không có sự kiện nào trong cửa sổ: dừng giai đoạn này; kết quả rỗng KHÔNG có nghĩa là sạch."
+        },
+        {
+          "when": "truncated",
+          "threshold": null,
+          "action": "narrow",
+          "note": "Chạm trần 200 dòng: thu hẹp (cửa sổ, host, giá trị) rồi chạy lại, không nới rộng."
+        },
+        {
+          "when": "error",
+          "threshold": null,
+          "action": "stop_stage",
+          "note": "Lỗi hoặc quá thời gian: báo cho người vận hành, không tự thử lại vô hạn."
+        },
+        {
+          "when": "budget_exceeded",
+          "threshold": null,
+          "action": "stop_plan",
+          "note": "Hết ngân sách truy vấn hoặc thời gian: dừng toàn kế hoạch và báo phần đã làm."
+        },
+        {
+          "when": "hits_ge",
+          "threshold": 1,
+          "action": "continue",
+          "note": "Có nỗ lực khớp PoC (chưa chứng minh thành công): ghi nhận, sang giai đoạn sau và pivot theo giá trị quan sát được."
+        },
+        {
+          "when": "zero_hits",
+          "threshold": null,
+          "action": "continue",
+          "note": "Không thấy nỗ lực khớp PoC trong cửa sổ."
+        }
+      ],
+      "origin": "llm"
+    },
+    {
+      "stage_id": "L2",
+      "name": "Máy chủ web bị chiếm gọi ra ngoài để tải công cụ hoặc kênh điều khiển",
+      "phase": "command_and_control",
+      "technique_ids": [
+        "T1105",
+        "T1071.001"
+      ],
+      "significance": "indicator",
+      "description": "Sau khi RCE qua CGI thành công, kẻ tấn công thường dùng chính các công cụ có trong PoC (curl, thư viện requests của python3) để tải công cụ giai đoạn sau hoặc mở kênh điều khiển ra Internet. Core chỉ nhìn thấy tiến trình con trên endpoint; nhật ký proxy/SWG phía ra ngoài cho thấy cùng hành vi đó dưới góc nhìn mạng, kể cả khi dữ liệu giám sát trên máy chủ web bị thiếu hoặc bị xóa.",
+      "observables": [
+        {
+          "kind": "user_agent",
+          "value": "curl/",
+          "basis": "from_poc",
+          "note": "Chuỗi UA mặc định của curl, công cụ được PoC sử dụng"
+        },
+        {
+          "kind": "user_agent",
+          "value": "python-requests/",
+          "basis": "inferred",
+          "note": "Chuỗi UA mặc định của thư viện requests trong exploit.py"
+        },
+        {
+          "kind": "command",
+          "value": "curl",
+          "basis": "from_poc",
+          "note": "Lệnh tải tệp hoặc gửi yêu cầu HTTP ra ngoài"
+        }
+      ],
+      "data_sources": [
+        "proxy"
+      ],
+      "queries": [
+        {
+          "query_id": "L2-Q1",
+          "purpose": "Tìm lưu lượng HTTP ra Internet từ máy chủ web bằng user agent curl hoặc python-requests, dấu hiệu tải công cụ hoặc gọi kênh điều khiển sau khai thác",
+          "data_source": "proxy",
+          "language": "spl",
+          "spl": "search index={{INDEX_PROXY}} earliest={{EARLIEST}} latest={{LATEST}} (http_user_agent=\"curl/*\" OR http_user_agent=\"python-requests/*\") | stats count by src, dest, http_user_agent | head {{MAX_ROWS}}",
+          "expected_fields": [
+            "src",
+            "dest",
+            "http_user_agent",
+            "count"
+          ],
+          "benign_notes": "Nhiều máy chủ và công cụ giám sát hợp lệ dùng curl hoặc python-requests để gọi API, tải gói cập nhật hoặc kiểm tra tình trạng hoạt động của dịch vụ; truy vấn này không tự gắn được với máy chủ Apache bị khai thác nên phải lọc src theo dải IP máy chủ web, ưu tiên các đích lạ hoặc không thuộc danh sách miền được phép, và đối chiếu thời điểm với S3 trên endpoint.",
+          "role": "detect",
+          "grounded": true,
+          "origin": "llm"
+        }
+      ],
+      "depends_on": [],
+      "stop_conditions": [
+        {
+          "when": "no_data",
+          "threshold": null,
+          "action": "collect_data",
+          "note": "Nguồn dữ liệu không có sự kiện nào trong cửa sổ: dừng giai đoạn này; kết quả rỗng KHÔNG có nghĩa là sạch."
+        },
+        {
+          "when": "truncated",
+          "threshold": null,
+          "action": "narrow",
+          "note": "Chạm trần 200 dòng: thu hẹp (cửa sổ, host, giá trị) rồi chạy lại, không nới rộng."
+        },
+        {
+          "when": "error",
+          "threshold": null,
+          "action": "stop_stage",
+          "note": "Lỗi hoặc quá thời gian: báo cho người vận hành, không tự thử lại vô hạn."
+        },
+        {
+          "when": "budget_exceeded",
+          "threshold": null,
+          "action": "stop_plan",
+          "note": "Hết ngân sách truy vấn hoặc thời gian: dừng toàn kế hoạch và báo phần đã làm."
+        },
+        {
+          "when": "hits_ge",
+          "threshold": 1,
+          "action": "continue",
+          "note": "Có nỗ lực khớp PoC (chưa chứng minh thành công): ghi nhận, sang giai đoạn sau và pivot theo giá trị quan sát được."
+        },
+        {
+          "when": "zero_hits",
+          "threshold": null,
+          "action": "continue",
+          "note": "Không thấy nỗ lực khớp PoC trong cửa sổ."
+        }
+      ],
+      "origin": "llm"
+    }
+  ],
+  "coverage_probes": [
+    {
+      "query_id": "C-app",
+      "purpose": "Kiểm tra nguồn 'app' có dữ liệu trong cửa sổ (rỗng ≠ sạch)",
+      "data_source": "app",
+      "language": "spl",
+      "spl": "| tstats count min(_time) as first_seen max(_time) as last_seen where index={{INDEX_APP}} earliest={{EARLIEST}} latest={{LATEST}} by sourcetype | head 20",
+      "expected_fields": [
+        "sourcetype",
+        "count"
+      ],
+      "benign_notes": "",
+      "role": "coverage",
+      "grounded": null,
+      "origin": "llm"
+    },
+    {
+      "query_id": "C-endpoint",
+      "purpose": "Kiểm tra nguồn 'endpoint' có dữ liệu trong cửa sổ (rỗng ≠ sạch)",
+      "data_source": "endpoint",
+      "language": "spl",
+      "spl": "| tstats count min(_time) as first_seen max(_time) as last_seen where index={{INDEX_ENDPOINT}} earliest={{EARLIEST}} latest={{LATEST}} by sourcetype | head 20",
+      "expected_fields": [
+        "sourcetype",
+        "count"
+      ],
+      "benign_notes": "",
+      "role": "coverage",
+      "grounded": null,
+      "origin": "core"
+    },
+    {
+      "query_id": "C-proxy",
+      "purpose": "Kiểm tra nguồn 'proxy' có dữ liệu trong cửa sổ (rỗng ≠ sạch)",
+      "data_source": "proxy",
+      "language": "spl",
+      "spl": "| tstats count min(_time) as first_seen max(_time) as last_seen where index={{INDEX_PROXY}} earliest={{EARLIEST}} latest={{LATEST}} by sourcetype | head 20",
+      "expected_fields": [
+        "sourcetype",
+        "count"
+      ],
+      "benign_notes": "",
+      "role": "coverage",
+      "grounded": null,
+      "origin": "llm"
+    },
+    {
+      "query_id": "C-web",
+      "purpose": "Kiểm tra nguồn 'web' có dữ liệu trong cửa sổ (rỗng ≠ sạch)",
+      "data_source": "web",
+      "language": "spl",
+      "spl": "| tstats count min(_time) as first_seen max(_time) as last_seen where index={{INDEX_WEB}} earliest={{EARLIEST}} latest={{LATEST}} by sourcetype | head 20",
+      "expected_fields": [
+        "sourcetype",
+        "count"
+      ],
+      "benign_notes": "",
+      "role": "coverage",
+      "grounded": null,
+      "origin": "core"
+    }
+  ],
+  "limits": {
+    "lookback": "14d",
+    "window": null,
+    "max_rows_per_query": 200,
+    "max_queries": 30,
+    "query_timeout_s": 300,
+    "total_runtime_s": 3600,
+    "max_iterations": 3,
+    "read_only": true
+  },
+  "stop_rules": [
+    "Chỉ chạy truy vấn đọc (search); không ghi, không xoá, không gọi lệnh ngoài, không truy vấn con.",
+    "Mọi truy vấn phải có chỉ mục cụ thể và cửa sổ thời gian rõ ràng; không bao giờ index=* và không bao giờ thiếu earliest/latest.",
+    "Có sự kiện ở giai đoạn 'impact' (lõi): dừng mở rộng và báo người phụ trách IR ngay kèm bằng chứng; người quyết định có mở sự cố hay không.",
+    "Kết quả rỗng chỉ có nghĩa là không thấy trong dữ liệu và cửa sổ đã quét; nguồn không có dữ liệu thì dừng giai đoạn và bổ sung telemetry.",
+    "Gợi ý của LLM (origin llm) chỉ chạy nếu người duyệt chấp nhận, và không bao giờ dùng để leo thang.",
+    "Dừng sau 3 vòng hoặc khi vòng mới không còn dấu vết mới để pivot."
+  ],
+  "verification": {
+    "result_schema_version": "1",
+    "escalate_if": "một truy vấn của giai đoạn 'impact' trả về ít nhất một sự kiện",
+    "accept_clear_if": "mọi truy vấn phát hiện đã chạy (status ok, không bị cắt), mọi truy vấn độ phủ đều có dữ liệu và không giai đoạn nào có sự kiện",
+    "refine_if": "có sự kiện ở giai đoạn context/indicator hoặc kết quả bị cắt: pivot theo các giá trị quan sát được",
+    "collect_data_if": "truy vấn độ phủ không có dữ liệu ở một nguồn mà kế hoạch cần"
+  },
+  "intel": {
+    "cve_ids": [
+      "CVE-2021-41773"
+    ],
+    "summary": "A flaw was found in a change made to path normalization in Apache HTTP Server 2.4.49. An attacker could use a path traversal attack to map URLs to files outside the directories configured by Alias-like directives. If files outside of these directories are not protected by the usual default configuration \"require all denied\", these requests can succeed. If CGI scripts are also enabled for these aliased pathes, this could allow for remote code execution. This issue is known to be exploited in the wild. This issue only affects Apache 2.4.49 and not earlier versions. The fix in Apache HTTP Server ",
+    "severity": "CRITICAL",
+    "cvss": 9.8,
+    "kev": true,
+    "poc_repos": [
+      {
+        "name": "blasty/CVE-2021-41773",
+        "url": "https://github.com/blasty/CVE-2021-41773",
+        "stars": 211,
+        "archived": false
+      },
+      {
+        "name": "inbug-team/CVE-2021-41773_CVE-2021-42013",
+        "url": "https://github.com/inbug-team/CVE-2021-41773_CVE-2021-42013",
+        "stars": 147,
+        "archived": false
+      },
+      {
+        "name": "thehackersbrain/CVE-2021-41773",
+        "url": "https://github.com/thehackersbrain/CVE-2021-41773",
+        "stars": 114,
+        "archived": false
+      }
+    ],
+    "warnings": []
+  },
+  "provenance": {
+    "created_at": "2026-10-26T03:23:02Z",
+    "tool_version": "0.4.0",
+    "llm_model": "deepseek-flash",
+    "peak_used": false,
+    "input_digest": "9c580a1a42d21bae",
+    "core_digest": "221b79a47028f7de019df16fb0892102",
+    "plan_digest": "7995011b9938320d088803aee04e5465",
+    "untrusted_input": true,
+    "poc_executed": false,
+    "internal_data_used": false
+  },
+  "peak": null,
+  "dropped": [],
+  "leads": [],
+  "runbook": [
+    {
+      "step_id": "R0",
+      "kind": "precheck",
+      "title": "Duyệt kế hoạch (người, trước khi chạy bất cứ thứ gì)",
+      "do": [
+        "Đọc plan.md từ đầu đến cuối, kể cả mục 'Đã loại bỏ / ghi chú của bộ kiểm tra'.",
+        "Đối chiếu mục 'Hệ thống nào có thể bị ảnh hưởng' với tài sản thật: có sản phẩm và phiên bản này không? Nếu không thì dừng và ghi 'không áp dụng'.",
+        "Đọc từng truy vấn lõi (nguồn gốc core): tên trường (CIM) có khớp dữ liệu của bạn không, chuỗi tìm có đúng thứ nạn nhân thật sự nhận không.",
+        "Với từng gợi ý của LLM (L1, L2): chấp nhận hoặc bỏ, ghi lại quyết định cho từng cái.",
+        "Việc người phải tự làm: Phần lõi KHÔNG có giai đoạn S1 (thăm dò): PoC đã đọc không có User-Agent hay đường dẫn đủ cụ thể; bỏ qua nhiễu quét nền là chấp nhận được.",
+        "Ghi plan_digest ở đầu plan.md vào biên bản duyệt: kết quả trả về phải nhắc lại đúng giá trị này."
+      ],
+      "query_ids": [],
+      "record": [
+        "tên người duyệt (approved_by)",
+        "thời điểm duyệt (approved_at)",
+        "plan_digest",
+        "danh sách gợi ý LLM được chấp nhận / bỏ"
+      ],
+      "stop_if": [
+        "sản phẩm hoặc phiên bản không có trong hệ thống",
+        "không hiểu một truy vấn làm gì: không chạy thứ không hiểu"
+      ],
+      "human_decision": "Có duyệt kế hoạch này để chạy không? Công cụ không tự chạy bất cứ truy vấn nào.",
+      "optional": false
+    },
+    {
+      "step_id": "R1",
+      "kind": "bind",
+      "title": "Gắn chỉ mục và cửa sổ thời gian, kiểm tra truy vấn sau khi gắn",
+      "do": [
+        "Chọn cửa sổ thời gian cần xem (mặc định là lookback của kế hoạch). Cửa sổ phải có đầu và cuối rõ ràng và không rộng quá 90 ngày.",
+        "Ánh xạ mỗi nguồn dữ liệu của kế hoạch sang đúng MỘT chỉ mục thật. Không dùng '*', không dùng chỉ mục nội bộ (_internal, _audit).",
+        "Chạy: python main.py bind --plan plan.json --map web=<chỉ mục> --map endpoint=<chỉ mục> ... [--earliest ISO --latest ISO] --out queries.bound.spl",
+        "Nếu ở R0 bạn đã chấp nhận gợi ý của LLM, thêm --accept-llm L1,L2 (đúng các mã đã chấp nhận); mặc định chỉ gắn phần lõi.",
+        "Lệnh bind từ chối: index=*, thiếu earliest/latest, thiếu 'head N', chỉ mục sai định dạng, placeholder chưa gắn. Nếu bị từ chối thì sửa ánh xạ, đừng sửa tay SPL.",
+        "Mở queries.bound.spl và đọc lại từng dòng một lần nữa trước khi dán vào Splunk."
+      ],
+      "query_ids": [],
+      "record": [
+        "ánh xạ nguồn → chỉ mục đã dùng",
+        "cửa sổ earliest / latest đã dùng"
+      ],
+      "stop_if": [
+        "bind báo lỗi",
+        "không chắc chỉ mục nào chứa nguồn dữ liệu đó",
+        "chỉ mục quá lớn và chưa thử trên cửa sổ ngắn"
+      ],
+      "human_decision": "Chỉ mục và cửa sổ thời gian có đúng phạm vi được phép tìm không?",
+      "optional": false
+    },
+    {
+      "step_id": "R2",
+      "kind": "coverage",
+      "title": "Độ phủ C-app: nguồn 'app' có dữ liệu không",
+      "do": [
+        "Chạy truy vấn C-app trước mọi truy vấn phát hiện của nguồn này.",
+        "Kết quả rỗng ở nguồn không có dữ liệu không chứng minh điều gì: đó là lý do truy vấn này chạy trước."
+      ],
+      "query_ids": [
+        "C-app"
+      ],
+      "record": [
+        "status",
+        "row_count",
+        "các sourcetype thấy được và first_seen / last_seen"
+      ],
+      "stop_if": [
+        "nguồn rỗng: các giai đoạn dùng nguồn này chưa có giá trị, ghi 'cần bổ sung dữ liệu' (COLLECT_DATA)"
+      ],
+      "human_decision": "Nếu nguồn thiếu dữ liệu: bổ sung telemetry hay chấp nhận giới hạn này?",
+      "optional": true
+    },
+    {
+      "step_id": "R3",
+      "kind": "coverage",
+      "title": "Độ phủ C-endpoint: nguồn 'endpoint' có dữ liệu không",
+      "do": [
+        "Chạy truy vấn C-endpoint trước mọi truy vấn phát hiện của nguồn này.",
+        "Kết quả rỗng ở nguồn không có dữ liệu không chứng minh điều gì: đó là lý do truy vấn này chạy trước."
+      ],
+      "query_ids": [
+        "C-endpoint"
+      ],
+      "record": [
+        "status",
+        "row_count",
+        "các sourcetype thấy được và first_seen / last_seen"
+      ],
+      "stop_if": [
+        "nguồn rỗng: các giai đoạn dùng nguồn này chưa có giá trị, ghi 'cần bổ sung dữ liệu' (COLLECT_DATA)"
+      ],
+      "human_decision": "Nếu nguồn thiếu dữ liệu: bổ sung telemetry hay chấp nhận giới hạn này?",
+      "optional": false
+    },
+    {
+      "step_id": "R4",
+      "kind": "coverage",
+      "title": "Độ phủ C-proxy: nguồn 'proxy' có dữ liệu không",
+      "do": [
+        "Chạy truy vấn C-proxy trước mọi truy vấn phát hiện của nguồn này.",
+        "Kết quả rỗng ở nguồn không có dữ liệu không chứng minh điều gì: đó là lý do truy vấn này chạy trước."
+      ],
+      "query_ids": [
+        "C-proxy"
+      ],
+      "record": [
+        "status",
+        "row_count",
+        "các sourcetype thấy được và first_seen / last_seen"
+      ],
+      "stop_if": [
+        "nguồn rỗng: các giai đoạn dùng nguồn này chưa có giá trị, ghi 'cần bổ sung dữ liệu' (COLLECT_DATA)"
+      ],
+      "human_decision": "Nếu nguồn thiếu dữ liệu: bổ sung telemetry hay chấp nhận giới hạn này?",
+      "optional": true
+    },
+    {
+      "step_id": "R5",
+      "kind": "coverage",
+      "title": "Độ phủ C-web: nguồn 'web' có dữ liệu không",
+      "do": [
+        "Chạy truy vấn C-web trước mọi truy vấn phát hiện của nguồn này.",
+        "Kết quả rỗng ở nguồn không có dữ liệu không chứng minh điều gì: đó là lý do truy vấn này chạy trước."
+      ],
+      "query_ids": [
+        "C-web"
+      ],
+      "record": [
+        "status",
+        "row_count",
+        "các sourcetype thấy được và first_seen / last_seen"
+      ],
+      "stop_if": [
+        "nguồn rỗng: các giai đoạn dùng nguồn này chưa có giá trị, ghi 'cần bổ sung dữ liệu' (COLLECT_DATA)"
+      ],
+      "human_decision": "Nếu nguồn thiếu dữ liệu: bổ sung telemetry hay chấp nhận giới hạn này?",
+      "optional": false
+    },
+    {
+      "step_id": "R6",
+      "kind": "query",
+      "title": "Chạy S2-Q1: Yêu cầu chứa chuỗi payload / tham số / header đặc trưng của PoC",
+      "do": [
+        "Mở queries.bound.spl, chạy đúng truy vấn S2-Q1 (nguồn web). Không sửa SPL: muốn sửa thì dừng và quay lại R0 để duyệt lại.",
+        "Chạy riêng từng truy vấn, đợi xong rồi mới chạy cái kế tiếp (không chạy song song nhiều truy vấn).",
+        "Nếu chạy quá 300 giây: huỷ job và ghi status=timeout."
+      ],
+      "query_ids": [
+        "S2-Q1"
+      ],
+      "record": [
+        "status (ok / error / timeout)",
+        "row_count",
+        "truncated (true nếu chạm trần 200 dòng)",
+        "tối đa 25 dòng mẫu đầu, bỏ dữ liệu nhạy cảm không cần thiết (không dán toàn bộ log)"
+      ],
+      "stop_if": [
+        "status là error hoặc timeout: ghi lại, không tự thử lại vô hạn",
+        "kết quả chạm trần 200 dòng: dừng giai đoạn, thu hẹp (cửa sổ, host, giá trị) rồi duyệt lại"
+      ],
+      "human_decision": "",
+      "optional": false
+    },
+    {
+      "step_id": "R7",
+      "kind": "gate",
+      "title": "Cổng S2: đánh giá giai đoạn 'Gửi payload khai thác'",
+      "do": [
+        "Đối chiếu kết quả các truy vấn của giai đoạn với phần 'Điểm dừng' của giai đoạn trong plan.md.",
+        "Ghi nhận kết luận của người chạy (có / không có dấu hiệu, lý do) trước khi sang giai đoạn kế tiếp."
+      ],
+      "query_ids": [],
+      "record": [
+        "kết luận của giai đoạn do người chạy viết"
+      ],
+      "stop_if": [
+        "một truy vấn của giai đoạn lỗi hoặc chưa chạy: kết luận về giai đoạn này chưa có giá trị, chạy lại trước khi đi tiếp"
+      ],
+      "human_decision": "Giai đoạn này chỉ chứng minh có nỗ lực khai thác. Có ghi nhận và chạy vòng pivot (REFINE) để tìm hậu quả không?",
+      "optional": false
+    },
+    {
+      "step_id": "R8",
+      "kind": "query",
+      "title": "Chạy S3-Q1: Tiến trình con bất thường của dịch vụ bị tấn công (máy chủ web)",
+      "do": [
+        "Mở queries.bound.spl, chạy đúng truy vấn S3-Q1 (nguồn endpoint). Không sửa SPL: muốn sửa thì dừng và quay lại R0 để duyệt lại.",
+        "Chạy riêng từng truy vấn, đợi xong rồi mới chạy cái kế tiếp (không chạy song song nhiều truy vấn).",
+        "Nếu chạy quá 300 giây: huỷ job và ghi status=timeout."
+      ],
+      "query_ids": [
+        "S3-Q1"
+      ],
+      "record": [
+        "status (ok / error / timeout)",
+        "row_count",
+        "truncated (true nếu chạm trần 200 dòng)",
+        "tối đa 25 dòng mẫu đầu, bỏ dữ liệu nhạy cảm không cần thiết (không dán toàn bộ log)"
+      ],
+      "stop_if": [
+        "status là error hoặc timeout: ghi lại, không tự thử lại vô hạn",
+        "kết quả chạm trần 200 dòng: dừng giai đoạn, thu hẹp (cửa sổ, host, giá trị) rồi duyệt lại"
+      ],
+      "human_decision": "",
+      "optional": false
+    },
+    {
+      "step_id": "R9",
+      "kind": "gate",
+      "title": "Cổng S3: đánh giá giai đoạn 'Dấu hiệu thành công và hậu khai thác'",
+      "do": [
+        "Đối chiếu kết quả các truy vấn của giai đoạn với phần 'Điểm dừng' của giai đoạn trong plan.md.",
+        "Ghi nhận kết luận của người chạy (có / không có dấu hiệu, lý do) trước khi sang giai đoạn kế tiếp."
+      ],
+      "query_ids": [],
+      "record": [
+        "kết luận của giai đoạn do người chạy viết"
+      ],
+      "stop_if": [
+        "bất kỳ truy vấn nào có kết quả: DỪNG mở rộng, giữ nguyên bằng chứng, báo người phụ trách IR",
+        "một truy vấn của giai đoạn lỗi hoặc chưa chạy: kết luận về giai đoạn này chưa có giá trị, chạy lại trước khi đi tiếp"
+      ],
+      "human_decision": "Giai đoạn này là dấu hiệu thành công / hậu khai thác. Nếu có kết quả: có chuyển sự cố sang IR không? (công cụ chỉ gợi ý, người quyết định)",
+      "optional": false
+    },
+    {
+      "step_id": "R10",
+      "kind": "query",
+      "title": "Chạy L1-Q1: Tìm các yêu cầu LFI dùng thư mục /icons/ làm điểm neo traversal (khác với payload RCE qua /cgi-bin/ trong core) và thống kê theo nguồn, đích, mã trạng thái",
+      "do": [
+        "CHỈ chạy nếu bạn đã chấp nhận gợi ý này của LLM ở bước R0; nếu không, bỏ qua bước này và ghi 'skipped'.",
+        "Mở queries.bound.spl, chạy đúng truy vấn L1-Q1 (nguồn web). Không sửa SPL: muốn sửa thì dừng và quay lại R0 để duyệt lại.",
+        "Chạy riêng từng truy vấn, đợi xong rồi mới chạy cái kế tiếp (không chạy song song nhiều truy vấn).",
+        "Nếu chạy quá 300 giây: huỷ job và ghi status=timeout."
+      ],
+      "query_ids": [
+        "L1-Q1"
+      ],
+      "record": [
+        "status (ok / error / timeout)",
+        "row_count",
+        "truncated (true nếu chạm trần 200 dòng)",
+        "tối đa 25 dòng mẫu đầu, bỏ dữ liệu nhạy cảm không cần thiết (không dán toàn bộ log)"
+      ],
+      "stop_if": [
+        "status là error hoặc timeout: ghi lại, không tự thử lại vô hạn",
+        "kết quả chạm trần 200 dòng: dừng giai đoạn, thu hẹp (cửa sổ, host, giá trị) rồi duyệt lại"
+      ],
+      "human_decision": "",
+      "optional": true
+    },
+    {
+      "step_id": "R11",
+      "kind": "query",
+      "title": "Chạy L1-Q2: Tìm dấu vết traversal trong nhật ký lỗi của Apache (nguồn app mà core chưa dùng), nơi URI bị từ chối vẫn được ghi kể cả khi không có bản ghi access log tương ứng",
+      "do": [
+        "CHỈ chạy nếu bạn đã chấp nhận gợi ý này của LLM ở bước R0; nếu không, bỏ qua bước này và ghi 'skipped'.",
+        "Mở queries.bound.spl, chạy đúng truy vấn L1-Q2 (nguồn app). Không sửa SPL: muốn sửa thì dừng và quay lại R0 để duyệt lại.",
+        "Chạy riêng từng truy vấn, đợi xong rồi mới chạy cái kế tiếp (không chạy song song nhiều truy vấn).",
+        "Nếu chạy quá 300 giây: huỷ job và ghi status=timeout."
+      ],
+      "query_ids": [
+        "L1-Q2"
+      ],
+      "record": [
+        "status (ok / error / timeout)",
+        "row_count",
+        "truncated (true nếu chạm trần 200 dòng)",
+        "tối đa 25 dòng mẫu đầu, bỏ dữ liệu nhạy cảm không cần thiết (không dán toàn bộ log)"
+      ],
+      "stop_if": [
+        "status là error hoặc timeout: ghi lại, không tự thử lại vô hạn",
+        "kết quả chạm trần 200 dòng: dừng giai đoạn, thu hẹp (cửa sổ, host, giá trị) rồi duyệt lại"
+      ],
+      "human_decision": "",
+      "optional": true
+    },
+    {
+      "step_id": "R12",
+      "kind": "gate",
+      "title": "Cổng L1: đánh giá giai đoạn 'Trinh sát và đọc tệp ngoài DocumentRoot bằng path traversal trên Apache 2.4.49'",
+      "do": [
+        "Đối chiếu kết quả các truy vấn của giai đoạn với phần 'Điểm dừng' của giai đoạn trong plan.md.",
+        "Ghi nhận kết luận của người chạy (có / không có dấu hiệu, lý do) trước khi sang giai đoạn kế tiếp.",
+        "Giai đoạn này là gợi ý của LLM: kết quả chỉ để tham khảo, không dùng để leo thang."
+      ],
+      "query_ids": [],
+      "record": [
+        "kết luận của giai đoạn do người chạy viết"
+      ],
+      "stop_if": [
+        "một truy vấn của giai đoạn lỗi hoặc chưa chạy: kết luận về giai đoạn này chưa có giá trị, chạy lại trước khi đi tiếp"
+      ],
+      "human_decision": "Giai đoạn này chỉ chứng minh có nỗ lực khai thác. Có ghi nhận và chạy vòng pivot (REFINE) để tìm hậu quả không?",
+      "optional": true
+    },
+    {
+      "step_id": "R13",
+      "kind": "query",
+      "title": "Chạy L2-Q1: Tìm lưu lượng HTTP ra Internet từ máy chủ web bằng user agent curl hoặc python-requests, dấu hiệu tải công cụ hoặc gọi kênh điều khiển sau khai thác",
+      "do": [
+        "CHỈ chạy nếu bạn đã chấp nhận gợi ý này của LLM ở bước R0; nếu không, bỏ qua bước này và ghi 'skipped'.",
+        "Mở queries.bound.spl, chạy đúng truy vấn L2-Q1 (nguồn proxy). Không sửa SPL: muốn sửa thì dừng và quay lại R0 để duyệt lại.",
+        "Chạy riêng từng truy vấn, đợi xong rồi mới chạy cái kế tiếp (không chạy song song nhiều truy vấn).",
+        "Nếu chạy quá 300 giây: huỷ job và ghi status=timeout."
+      ],
+      "query_ids": [
+        "L2-Q1"
+      ],
+      "record": [
+        "status (ok / error / timeout)",
+        "row_count",
+        "truncated (true nếu chạm trần 200 dòng)",
+        "tối đa 25 dòng mẫu đầu, bỏ dữ liệu nhạy cảm không cần thiết (không dán toàn bộ log)"
+      ],
+      "stop_if": [
+        "status là error hoặc timeout: ghi lại, không tự thử lại vô hạn",
+        "kết quả chạm trần 200 dòng: dừng giai đoạn, thu hẹp (cửa sổ, host, giá trị) rồi duyệt lại"
+      ],
+      "human_decision": "",
+      "optional": true
+    },
+    {
+      "step_id": "R14",
+      "kind": "gate",
+      "title": "Cổng L2: đánh giá giai đoạn 'Máy chủ web bị chiếm gọi ra ngoài để tải công cụ hoặc kênh điều khiển'",
+      "do": [
+        "Đối chiếu kết quả các truy vấn của giai đoạn với phần 'Điểm dừng' của giai đoạn trong plan.md.",
+        "Ghi nhận kết luận của người chạy (có / không có dấu hiệu, lý do) trước khi sang giai đoạn kế tiếp.",
+        "Giai đoạn này là gợi ý của LLM: kết quả chỉ để tham khảo, không dùng để leo thang."
+      ],
+      "query_ids": [],
+      "record": [
+        "kết luận của giai đoạn do người chạy viết"
+      ],
+      "stop_if": [
+        "một truy vấn của giai đoạn lỗi hoặc chưa chạy: kết luận về giai đoạn này chưa có giá trị, chạy lại trước khi đi tiếp"
+      ],
+      "human_decision": "Giai đoạn này chỉ chứng minh có nỗ lực khai thác. Có ghi nhận và chạy vòng pivot (REFINE) để tìm hậu quả không?",
+      "optional": true
+    },
+    {
+      "step_id": "R15",
+      "kind": "handoff",
+      "title": "Điền kết quả và gửi để xác minh",
+      "do": [
+        "Điền result.template.json: plan_digest, approved_by, approved_at, executor, và kết quả từng truy vấn (đúng query_id).",
+        "Truy vấn không chạy thì để status=skipped; không xoá khỏi danh sách và không đoán kết quả.",
+        "Chạy: python main.py verify --plan plan.json --results results.json"
+      ],
+      "query_ids": [],
+      "record": [
+        "results.json đã điền",
+        "verification.md"
+      ],
+      "stop_if": [
+        "verify báo REJECT_RESULTS: kết quả không thuộc kế hoạch đã duyệt, kiểm tra plan_id và plan_digest"
+      ],
+      "human_decision": "",
+      "optional": false
+    },
+    {
+      "step_id": "R16",
+      "kind": "decision",
+      "title": "Đọc verification.md và quyết định (người)",
+      "do": [
+        "Đọc 'Quyết định' và 'Việc con người cần quyết định' trong verification.md; công cụ chỉ đưa gợi ý có lý do.",
+        "Nếu quyết định là REFINE: kế hoạch vòng sau là một kế hoạch MỚI, có plan_digest mới; duyệt lại từ R0.",
+        "Nếu ACCEPT_NO_EVIDENCE: ghi 'không thấy bằng chứng trong phạm vi đã quét', không ghi 'sạch'."
+      ],
+      "query_ids": [],
+      "record": [
+        "quyết định cuối cùng, người quyết định, thời điểm, lý do"
+      ],
+      "stop_if": [],
+      "human_decision": "Quyết định cuối cùng (chuyển IR / dừng / chạy vòng tiếp / bổ sung dữ liệu) thuộc về người. Công cụ không thực hiện hành động nào.",
+      "optional": false
+    }
+  ],
+  "manual_todo": [
+    "Phần lõi KHÔNG có giai đoạn S1 (thăm dò): PoC đã đọc không có User-Agent hay đường dẫn đủ cụ thể; bỏ qua nhiễu quét nền là chấp nhận được."
+  ]
+}

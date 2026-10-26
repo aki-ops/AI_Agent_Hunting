@@ -77,7 +77,7 @@ Từ một PoC/CVE công khai, hệ thống tạo **kế hoạch săn** dạng "
 
 ## 5. Đã kiểm chứng và chưa kiểm chứng
 
-**Đã kiểm chứng:** lõi giống hệt khi `--offline`, khi khoá hết hạn và khi 3 model bị từ chối (cùng `core_digest`); 5 cấu hình model giả lập cho cùng lõi và cùng quyết định; `bind` từ chối 5 trường hợp không an toàn; `verify` cho đúng 5 quyết định trên kết quả giả lập; 189 test pass.
+**Đã kiểm chứng:** lõi giống hệt khi `--offline`, khi khoá hết hạn và khi 3 model bị từ chối (cùng `core_digest`); 5 cấu hình model giả lập cho cùng lõi và cùng quyết định; `bind` từ chối 5 trường hợp không an toàn; `verify` cho đúng 5 quyết định trên kết quả giả lập; 203 test pass; thêm lệnh `check` (20 quy tắc quy trình, xem BAO-CAO-KIEM-TRA-QUY-TRINH.md).
 
 **Chưa kiểm chứng:**
 - Chưa có lần gọi LLM thành công nào với bản 0.4 (model free của nhà cung cấp mới bị giới hạn theo tài khoản), nên chưa đo chất lượng gợi ý của model mạnh so với yếu.

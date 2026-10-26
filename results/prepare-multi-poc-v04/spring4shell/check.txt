@@ -1,0 +1,1 @@
+[+] hp-cve-2022-22965-8acb4a61: 20 rules, 0 FAIL, 0 WARN (verify fuzzed with 300 random result sets, seed 7)

@@ -1,0 +1,1 @@
+[+] hp-cve-2021-26855-a0966f7c: 20 rules, 0 FAIL, 0 WARN (verify fuzzed with 300 random result sets, seed 7)

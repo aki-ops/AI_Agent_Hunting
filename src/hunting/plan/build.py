@@ -336,7 +336,7 @@ def build_plan(
     if not any(s.queries for s in core.stages) and not any(s.queries for s in suggestions):
         raise PlanError(
             "no search could be built: the intel gave no safe indicator for the deterministic core and the LLM added none. "
-            + "; ".join((core.manual_todo + notes)[:3]),
+            + "; ".join((list(bundle.warnings) + [n for n in notes if n.startswith("bỏ")] + core.manual_todo)[:3]),
             last_reply=last_reply,
         )
     if not any(s.queries for s in core.stages):

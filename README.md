@@ -48,6 +48,7 @@ Vòng lặp dừng khi chuyển IR, chấp nhận, hết 3 vòng, hoặc không 
 ```bash
 python main.py plan --cve CVE-2021-44228 --min-stars 500 --no-peak   # LLM trong .env là tuỳ chọn; --no-peak bỏ PEAK (nhanh, ít token)
 python main.py plan --cve CVE-2021-44228 --min-stars 500 --offline   # chỉ phần lõi, không gọi LLM
+python main.py check --plan <thư mục>/iter1/plan.json --fuzz 300   # kiểm quy trình (20 quy tắc)
 python main.py bind --plan <thư mục>/iter1/plan.json --map web=<index> --map dns=<index> ... --earliest ISO --latest ISO
 python main.py verify --plan artifacts/plans/CVE-2021-44228/iter1/plan.json --results results.json
 python main.py schema --out schemas/                           # JSON Schema của HuntPlan và ResultBundle
@@ -59,8 +60,8 @@ Prepare→Execute→Act bên dưới vẫn còn, dùng làm bộ thử cục b�
 ## Kết quả chạy thử v0.4 và đối chiếu 3 tiêu chí
 
 Chạy thật với Log4Shell (CVE-2021-44228), `deepseek-flash`, không PEAK (`--no-peak`): 2 lời gọi LLM, 16.839 token. Kết quả đọc ngay tại
-[`results/prepare-log4shell-v04/`](results/prepare-log4shell-v04/): [`plan.md`](results/prepare-log4shell-v04/plan.md) (kế hoạch cho người đọc),
-[`RUNBOOK.md`](results/prepare-log4shell-v04/RUNBOOK.md) (quy trình từng bước), [`plan.json`](results/prepare-log4shell-v04/plan.json) (bản máy đọc).
+[`results/prepare-multi-poc-v04/`](results/prepare-multi-poc-v04/) (4 PoC: Log4Shell, Spring4Shell, Apache httpd, ProxyLogon): [`plan.md`](results/prepare-multi-poc-v04/log4shell/plan.md) (kế hoạch cho người đọc),
+[`RUNBOOK.md`](results/prepare-multi-poc-v04/log4shell/RUNBOOK.md) (quy trình từng bước), [`plan.json`](results/prepare-multi-poc-v04/log4shell/plan.json) (bản máy đọc).
 
 ![Ba bảo đảm của v0.4: độc lập model, người quyết định từng bước, SPL kiểm tra hai lần](docs/images/three-guarantees.png)
 
@@ -93,7 +94,9 @@ PoC/CVE công khai ─► gather ─┬─► CORE (mã, tất định) ──�
 | 2. Người quyết định từng bước | **Có ở mức cơ chế** | Runbook 27 bước, mỗi truy vấn một bước kèm "ghi lại" và "dừng nếu"; kết quả thiếu người duyệt hoặc sai `plan_digest` bị `REJECT_RESULTS` (thử 2 kịch bản); `verify` chỉ gợi ý, luôn `human_required` | Chưa có đội Execute và người thật chạy theo runbook. Cổng duyệt chỉ kiểm được tên người và digest, không kiểm được họ có đọc |
 | 3. SPL an toàn, đúng ngày giờ | **Có ở mức kiểm tra tĩnh** | `bind` từ chối `index=*`, `_internal`, thiếu ánh xạ, cửa sổ 200 ngày, cửa sổ tương lai (5/5 bị chặn, không ghi file); mốc thời gian luôn là epoch tuyệt đối, tối đa 90 ngày; bắt buộc `head N`; cấm `eventstats`/`streamstats`/`mvexpand`, group theo `_raw`, `limit=0`. 18 truy vấn của kế hoạch này qua `lint_bound` | **Chưa chạy trên Splunk thật**: tên trường CIM, `tstats`, tải thực tế chưa kiểm. Không thay được hạn mức tìm kiếm theo vai trò phía Splunk |
 
-Kiểm thử: 189 test pass. Kế hoạch bằng `--offline` (không LLM) chạy được toàn bộ; xem [`docs/PREPARE-WORKFLOW.md`](docs/PREPARE-WORKFLOW.md) mục 5b.
+**Kiểm tra quy trình trên nhiều PoC.** `python main.py check --plan plan.json --fuzz 300` kiểm 20 quy tắc (14 cho kế hoạch, 6 cho `verify` bằng 300 bộ kết quả ngẫu nhiên); 4 PoC đều đạt 20/20 sau khi sửa các lỗi tìm được. Định nghĩa "quy trình đạt chuẩn", cách từ PoC ra kế hoạch (có tách chuỗi tấn công không), cách lấy chỉ mục Splunk và số token mỗi lượt (khoảng 14–17 nghìn khi bỏ PEAK, khoảng 104 nghìn khi có PEAK, 0 cho `bind`/`verify`/`check`): [`docs/BAO-CAO-KIEM-TRA-QUY-TRINH.md`](docs/BAO-CAO-KIEM-TRA-QUY-TRINH.md).
+
+Kiểm thử: 203 test pass. Kế hoạch bằng `--offline` (không LLM) chạy được toàn bộ; xem [`docs/PREPARE-WORKFLOW.md`](docs/PREPARE-WORKFLOW.md) mục 5b.
 
 ## Cài đặt (Python ≥ 3.12)
 

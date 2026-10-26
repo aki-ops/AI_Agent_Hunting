@@ -1,6 +1,6 @@
 {
   "schema_version": "1",
-  "plan_id": "hp-cve-2021-44228-361ea8a4",
+  "plan_id": "hp-cve-2021-44228-b0355e2f",
   "iteration": 1,
   "parent_plan_id": null,
   "title": "Kế hoạch săn CVE-2021-44228",
@@ -455,31 +455,31 @@
     },
     {
       "stage_id": "L1",
-      "name": "Payload JNDI lộ trong log ứng dụng Java",
+      "name": "Payload JNDI xuất hiện trong log ứng dụng (Log4j ghi lại chuỗi lookup)",
       "phase": "initial_access",
       "technique_ids": [
         "T1190"
       ],
       "significance": "indicator",
-      "description": "Khi kẻ tấn công gửi chuỗi ${jndi:...} vào header, tham số URL hoặc body POST, chính tầng Log4j/ứng dụng Java sẽ ghi lại nguyên văn chuỗi đó vào log ứng dụng (kể cả khi request bị WAF chặn hoặc không thành công). Đây là nguồn duy nhất nhìn thấy body POST và phần lớn header - những thứ access log của web server không ghi. Sau khi lookup thất bại, log còn chứa stack trace javax.naming (CommunicationException, NameNotFoundException) do ứng dụng cố kết nối tới máy chủ LDAP/RMI của kẻ tấn công.",
+      "description": "Khi tham số, header hoặc body chứa chuỗi lookup bị Log4j2 ghi log, chính thư viện Log4j sẽ ghi nguyên văn payload vào file log ứng dụng (catalina.out, application log, log ghi ra màn hình của ứng dụng). Đây là nơi duy nhất thấy được payload nằm trong POST body hoặc header mà access log của web server không ghi lại. Kẻ tấn công gửi các biến thể obfuscated như chuỗi jndi lồng nhau, dùng lower, dùng các khối j${k8s:k5:-ND} để vượt WAF, nên log ứng dụng thường chứa cả payload gốc lẫn payload đã biến đổi.",
       "observables": [
         {
           "kind": "log_message",
           "value": "${jndi:",
           "basis": "from_poc",
-          "note": "chuỗi lookup trong log ứng dụng, có thể bị URL-encode thành %24%7Bjndi"
+          "note": "Chuỗi lookup JNDI kinh điển, xuất hiện trong log ứng dụng khi tham số bị ghi log"
         },
         {
           "kind": "log_message",
-          "value": "javax.naming",
-          "basis": "inferred",
-          "note": "stack trace của lần lookup JNDI thất bại"
+          "value": "${lower:",
+          "basis": "from_poc",
+          "note": "Biến thể obfuscated dùng để vượt qua filter/WAF"
         },
         {
-          "kind": "file_name",
-          "value": "JndiLookup.class",
+          "kind": "log_message",
+          "value": "JndiLookup",
           "basis": "from_poc",
-          "note": "xuất hiện trong log vá lỗi hoặc log khởi động, cần phân biệt với log tấn công"
+          "note": "Lớp JndiLookup xuất hiện trong stack trace khi lookup thất bại hoặc bị chặn"
         }
       ],
       "data_sources": [
@@ -488,32 +488,33 @@
       "queries": [
         {
           "query_id": "L1-Q1",
-          "purpose": "Tìm chuỗi lookup JNDI trong log ứng dụng, nơi ghi được cả header và body POST mà access log web bỏ sót",
+          "purpose": "Tìm dấu hiệu lookup JNDI trong log ứng dụng để phát hiện cả các trường hợp payload chỉ nằm trong POST body hoặc header",
           "data_source": "app",
           "language": "spl",
-          "spl": "search index={{INDEX_APP}} earliest={{EARLIEST}} latest={{LATEST}} _raw=\"*${jndi:*\" | stats count by host, source, sourcetype | head {{MAX_ROWS}}",
+          "spl": "search index={{INDEX_APP}} earliest={{EARLIEST}} latest={{LATEST}} _raw=\"*jndi:*\" | stats count by host, source | head {{MAX_ROWS}}",
           "expected_fields": [
             "host",
             "source",
-            "sourcetype"
+            "count"
           ],
-          "benign_notes": "Có thể trùng với hoạt động quét lỗ hổng đã được phép, kiểm thử xâm nhập của đơn vị bảo mật, hoặc lập trình viên thử nghiệm tính năng lookup. Một số framework ghi log đã URL-encode nên cần tìm thêm biến thể %24%7Bjndi; log ứng dụng có thể bị đẩy vào index khác nhau tùy cấu hình.",
+          "benign_notes": "Các bài kiểm tra bảo mật nội bộ, scanner của team security, hoặc log của chính ứng dụng in ra cấu hình/tài liệu có chứa chuỗi mẫu JNDI cũng khớp. Cần đối chiếu thời điểm và nguồn gửi nếu xác định được.",
           "role": "detect",
           "grounded": true,
           "origin": "llm"
         },
         {
           "query_id": "L1-Q2",
-          "purpose": "Tìm lỗi lookup JNDI/class loading chứng tỏ ứng dụng đã thực sự cố gọi ra máy chủ ngoài",
+          "purpose": "Tìm stack trace hoặc thông báo lỗi liên quan JndiLookup - dấu hiệu ứng dụng đã cố xử lý lookup JNDI (kể cả khi đã vá hoặc bị chặn mạng)",
           "data_source": "app",
           "language": "spl",
-          "spl": "search index={{INDEX_APP}} earliest={{EARLIEST}} latest={{LATEST}} (_raw=\"*javax.naming*\" OR _raw=\"*JndiLookup*\") | stats count by host, source, sourcetype | head {{MAX_ROWS}}",
+          "spl": "search index={{INDEX_APP}} earliest={{EARLIEST}} latest={{LATEST}} _raw=\"*JndiLookup*\" | stats count by host, source, sourcetype | head {{MAX_ROWS}}",
           "expected_fields": [
             "host",
             "source",
-            "sourcetype"
+            "sourcetype",
+            "count"
           ],
-          "benign_notes": "Ứng dụng dùng JNDI hợp lệ (LDAP/AD, nguồn dữ liệu) có thể sinh javax.naming khi máy chủ LDAP nội bộ gián đoạn; thông báo vá lỗi nhắc tới JndiLookup.class cũng khớp. Cần xem dest/host và thời điểm để loại trừ sự cố hạ tầng.",
+          "benign_notes": "Một số bản Log4j in cảnh báo JndiLookup khi khởi động hoặc khi tắt tính năng lookup; các lần nâng cấp, vá lỗi và khởi động lại hợp lệ cũng tạo ra các dòng này.",
           "role": "detect",
           "grounded": true,
           "origin": "llm"
@@ -562,77 +563,77 @@
     },
     {
       "stage_id": "L2",
-      "name": "Egress tới máy chủ LDAP/RMI của kẻ tấn công và tải class từ xa",
+      "name": "Kết nối đi ra ngoài tới LDAP/RMI và listener của kẻ tấn công",
       "phase": "command_and_control",
       "technique_ids": [
         "T1190",
-        "T1105",
-        "T1071"
+        "T1071",
+        "T1571"
       ],
       "significance": "impact",
-      "description": "Sau khi payload ${jndi:ldap://...} được xử lý, tiến trình Java của dịch vụ bị lỗi mở kết nối ra ngoài tới máy chủ LDAP/RMI của kẻ tấn công (thường cổng 1389 hoặc 1099) rồi tải class độc hại (Exploit.class, jar marshalsec) qua HTTP để thực thi. Đây là bước hậu khai thác mà core plan chưa phủ: core chỉ soi DNS/proxy theo domain OAST, không soi luồng mạng ra cổng LDAP/RMI bất thường và không soi việc tải tệp .class.",
+      "description": "Sau khi payload được xử lý, tiến trình Java của ứng dụng bị khai thác mở kết nối ra ngoài tới server LDAP/RMI của kẻ tấn công (thường cổng 1389 hoặc 1099), tải class độc hại qua HTTP và sau đó mở kết nối reverse shell về listener (ví dụ cổng 9001). Log DNS và proxy không phủ hết các trường hợp này vì kẻ tấn công có thể dùng IP trực tiếp hoặc miền riêng; log flow/firewall của network là nơi thấy được luồng kết nối thực tế.",
       "observables": [
         {
           "kind": "network",
-          "value": "dest_port 1389",
+          "value": "dest_port=1389",
           "basis": "inferred",
-          "note": "cổng LDAP do log4j-scan, marshalsec dùng cho callback"
+          "note": "Cổng LDAP mặc định của LDAPRefServer/marshalsec trong PoC"
         },
         {
           "kind": "network",
-          "value": "dest_port 1099",
+          "value": "dest_port=1099",
           "basis": "inferred",
-          "note": "cổng RMI mặc định của PoC/ysoserial"
+          "note": "Cổng RMI thường dùng trong các payload jndi:rmi"
+        },
+        {
+          "kind": "network",
+          "value": "dest_port=9001",
+          "basis": "inferred",
+          "note": "Cổng listener reverse shell mặc định trong PoC kozmer/log4j-shell-poc"
         },
         {
           "kind": "url_scheme",
           "value": "ldap://",
           "basis": "from_poc",
-          "note": "scheme trong payload và trong URL tải class nếu proxy ghi nhận"
-        },
-        {
-          "kind": "file_name",
-          "value": "Exploit.class",
-          "basis": "inferred",
-          "note": "class độc hại được tải về từ máy chủ HTTP của kẻ tấn công"
+          "note": "Scheme trong payload, tương ứng với luồng TCP đi ra tới server LDAP bên ngoài"
         }
       ],
       "data_sources": [
-        "network",
-        "proxy"
+        "network"
       ],
       "queries": [
         {
           "query_id": "L2-Q1",
-          "purpose": "Phát hiện máy chủ nội bộ mở kết nối ra ngoài tới cổng LDAP/RMI không chuẩn - dấu hiệu lookup JNDI đã được thực thi",
+          "purpose": "Phát hiện máy chủ nội bộ mở kết nối ra ngoài tới cổng LDAP/RMI không phải domain controller của tổ chức - dấu hiệu tải payload từ server của kẻ tấn công",
           "data_source": "network",
           "language": "spl",
-          "spl": "search index={{INDEX_NETWORK}} earliest={{EARLIEST}} latest={{LATEST}} (dest_port=1389 OR dest_port=1099) | stats count by src, dest, dest_port, transport, action | head {{MAX_ROWS}}",
+          "spl": "search index={{INDEX_NETWORK}} earliest={{EARLIEST}} latest={{LATEST}} dest_port=1389 OR dest_port=1099 OR dest_port=1388 action=\"allowed\" | stats count by src, dest, dest_port | head {{MAX_ROWS}}",
           "expected_fields": [
             "src",
             "dest",
             "dest_port",
-            "transport",
-            "action"
+            "count"
           ],
-          "benign_notes": "Một số ứng dụng Java dùng RMI/JMX nội bộ trên 1099, công cụ giám sát hoặc máy chủ LDAP phòng lab dùng 1389; cần kiểm tra dest là hạ tầng nội bộ hay IP/domain lạ, và chỉ tin khi src là máy chủ chạy dịch vụ Java.",
+          "benign_notes": "Các công cụ quản trị danh bạ, ứng dụng Java dùng LDAP tới dịch vụ thư mục nội bộ, hoặc kết nối kiểm thử tới phòng lab cũng dùng các cổng này. Cần kiểm tra dest có thuộc dải IP nội bộ và có phải domain controller đã biết hay không.",
           "role": "detect",
-          "grounded": null,
+          "grounded": true,
           "origin": "llm"
         },
         {
           "query_id": "L2-Q2",
-          "purpose": "Phát hiện việc tải tệp .class hoặc jar lạ từ Internet - bước lấy mã thực thi sau lookup thành công",
-          "data_source": "proxy",
+          "purpose": "Phát hiện kết nối đi ra ngoài tới cổng listener reverse shell từ máy chủ ứng dụng Java - dấu hiệu khai thác thành công",
+          "data_source": "network",
           "language": "spl",
-          "spl": "search index={{INDEX_PROXY}} earliest={{EARLIEST}} latest={{LATEST}} (url=\"*.class\" OR url=\"*marshalsec*\") status=200 | stats count by src, dest, url | head {{MAX_ROWS}}",
+          "spl": "search index={{INDEX_NETWORK}} earliest={{EARLIEST}} latest={{LATEST}} dest_port=9001 action=\"allowed\" | stats count by src, dest, dest_port, bytes_out, bytes_in | head {{MAX_ROWS}}",
           "expected_fields": [
             "src",
             "dest",
-            "url",
-            "status"
+            "dest_port",
+            "bytes_out",
+            "bytes_in",
+            "count"
           ],
-          "benign_notes": "Ứng dụng Java, Maven/Gradle, ứng dụng nhúng hoặc công cụ quản trị có thể tải .class/jar hợp lệ từ kho lưu trữ nội bộ hoặc CDN; cần đối chiếu domain đích với danh sách nguồn tin cậy và thời điểm trùng với sự kiện bất thường trước đó. Nếu lưu lượng ra ngoài không qua proxy thì tìm kiếm này không thấy gì.",
+          "benign_notes": "Một số ứng dụng nội bộ, dịch vụ sao lưu dữ liệu hoặc công cụ giám sát có thể dùng cổng cao 9001 hợp lệ; cần đối chiếu danh sách dịch vụ đã được phê duyệt và kiểm tra luồng dữ liệu hai chiều kéo dài bất thường.",
           "role": "detect",
           "grounded": true,
           "origin": "llm"
@@ -809,7 +810,7 @@
       {
         "name": "fullhunt/log4j-scan",
         "url": "https://github.com/fullhunt/log4j-scan",
-        "stars": 3428,
+        "stars": 3424,
         "archived": false
       },
       {
@@ -821,7 +822,7 @@
       {
         "name": "kozmer/log4j-shell-poc",
         "url": "https://github.com/kozmer/log4j-shell-poc",
-        "stars": 1847,
+        "stars": 1846,
         "archived": true
       }
     ],
@@ -831,13 +832,13 @@
     ]
   },
   "provenance": {
-    "created_at": "2026-10-20T08:40:38Z",
+    "created_at": "2026-10-26T03:21:04Z",
     "tool_version": "0.4.0",
     "llm_model": "deepseek-flash",
     "peak_used": false,
-    "input_digest": "361ea8a443332834",
+    "input_digest": "b0355e2f899a5268",
     "core_digest": "ab80eec67e447ac128e4e4453c0f4219",
-    "plan_digest": "a2d86471f5839574eb97efe013e552d7",
+    "plan_digest": "5163e4dd570dfdc8c69e7baa6d3784ca",
     "untrusted_input": true,
     "poc_executed": false,
     "internal_data_used": false
@@ -1289,7 +1290,7 @@
     {
       "step_id": "R19",
       "kind": "query",
-      "title": "Chạy L1-Q1: Tìm chuỗi lookup JNDI trong log ứng dụng, nơi ghi được cả header và body POST mà access log web bỏ sót",
+      "title": "Chạy L1-Q1: Tìm dấu hiệu lookup JNDI trong log ứng dụng để phát hiện cả các trường hợp payload chỉ nằm trong POST body hoặc header",
       "do": [
         "CHỈ chạy nếu bạn đã chấp nhận gợi ý này của LLM ở bước R0; nếu không, bỏ qua bước này và ghi 'skipped'.",
         "Mở queries.bound.spl, chạy đúng truy vấn L1-Q1 (nguồn app). Không sửa SPL: muốn sửa thì dừng và quay lại R0 để duyệt lại.",
@@ -1315,7 +1316,7 @@
     {
       "step_id": "R20",
       "kind": "query",
-      "title": "Chạy L1-Q2: Tìm lỗi lookup JNDI/class loading chứng tỏ ứng dụng đã thực sự cố gọi ra máy chủ ngoài",
+      "title": "Chạy L1-Q2: Tìm stack trace hoặc thông báo lỗi liên quan JndiLookup - dấu hiệu ứng dụng đã cố xử lý lookup JNDI (kể cả khi đã vá hoặc bị chặn mạng)",
       "do": [
         "CHỈ chạy nếu bạn đã chấp nhận gợi ý này của LLM ở bước R0; nếu không, bỏ qua bước này và ghi 'skipped'.",
         "Mở queries.bound.spl, chạy đúng truy vấn L1-Q2 (nguồn app). Không sửa SPL: muốn sửa thì dừng và quay lại R0 để duyệt lại.",
@@ -1341,7 +1342,7 @@
     {
       "step_id": "R21",
       "kind": "gate",
-      "title": "Cổng L1: đánh giá giai đoạn 'Payload JNDI lộ trong log ứng dụng Java'",
+      "title": "Cổng L1: đánh giá giai đoạn 'Payload JNDI xuất hiện trong log ứng dụng (Log4j ghi lại chuỗi lookup)'",
       "do": [
         "Đối chiếu kết quả các truy vấn của giai đoạn với phần 'Điểm dừng' của giai đoạn trong plan.md.",
         "Ghi nhận kết luận của người chạy (có / không có dấu hiệu, lý do) trước khi sang giai đoạn kế tiếp.",
@@ -1360,7 +1361,7 @@
     {
       "step_id": "R22",
       "kind": "query",
-      "title": "Chạy L2-Q1: Phát hiện máy chủ nội bộ mở kết nối ra ngoài tới cổng LDAP/RMI không chuẩn - dấu hiệu lookup JNDI đã được thực thi",
+      "title": "Chạy L2-Q1: Phát hiện máy chủ nội bộ mở kết nối ra ngoài tới cổng LDAP/RMI không phải domain controller của tổ chức - dấu hiệu tải payload từ server của kẻ tấn công",
       "do": [
         "CHỈ chạy nếu bạn đã chấp nhận gợi ý này của LLM ở bước R0; nếu không, bỏ qua bước này và ghi 'skipped'.",
         "Mở queries.bound.spl, chạy đúng truy vấn L2-Q1 (nguồn network). Không sửa SPL: muốn sửa thì dừng và quay lại R0 để duyệt lại.",
@@ -1386,10 +1387,10 @@
     {
       "step_id": "R23",
       "kind": "query",
-      "title": "Chạy L2-Q2: Phát hiện việc tải tệp .class hoặc jar lạ từ Internet - bước lấy mã thực thi sau lookup thành công",
+      "title": "Chạy L2-Q2: Phát hiện kết nối đi ra ngoài tới cổng listener reverse shell từ máy chủ ứng dụng Java - dấu hiệu khai thác thành công",
       "do": [
         "CHỈ chạy nếu bạn đã chấp nhận gợi ý này của LLM ở bước R0; nếu không, bỏ qua bước này và ghi 'skipped'.",
-        "Mở queries.bound.spl, chạy đúng truy vấn L2-Q2 (nguồn proxy). Không sửa SPL: muốn sửa thì dừng và quay lại R0 để duyệt lại.",
+        "Mở queries.bound.spl, chạy đúng truy vấn L2-Q2 (nguồn network). Không sửa SPL: muốn sửa thì dừng và quay lại R0 để duyệt lại.",
         "Chạy riêng từng truy vấn, đợi xong rồi mới chạy cái kế tiếp (không chạy song song nhiều truy vấn).",
         "Nếu chạy quá 300 giây: huỷ job và ghi status=timeout."
       ],
@@ -1412,7 +1413,7 @@
     {
       "step_id": "R24",
       "kind": "gate",
-      "title": "Cổng L2: đánh giá giai đoạn 'Egress tới máy chủ LDAP/RMI của kẻ tấn công và tải class từ xa'",
+      "title": "Cổng L2: đánh giá giai đoạn 'Kết nối đi ra ngoài tới LDAP/RMI và listener của kẻ tấn công'",
       "do": [
         "Đối chiếu kết quả các truy vấn của giai đoạn với phần 'Điểm dừng' của giai đoạn trong plan.md.",
         "Ghi nhận kết luận của người chạy (có / không có dấu hiệu, lý do) trước khi sang giai đoạn kế tiếp.",

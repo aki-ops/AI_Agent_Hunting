@@ -29,6 +29,7 @@ from hunting.plan import (
     verify,
 )
 from hunting.plan.catalog import catalog_text
+from hunting.plan.conformance import STANDARD, check_plan, fuzz_verify
 from hunting.plan.files import write_plan, write_schemas
 from hunting.plan.render import BindError, bind_plan, render_bound
 from hunting.plan.schema import HuntPlan
@@ -71,6 +72,12 @@ def _parser() -> argparse.ArgumentParser:
     b.add_argument("--latest", help="ISO-8601 end (default: now)")
     b.add_argument("--accept-llm", default="", help="comma-separated ids of LLM-suggested stages the reviewer accepted, e.g. L1,L2")
     b.add_argument("--out", help="file to write [default: queries.bound.spl next to the plan]")
+
+    k = sub.add_parser("check", help="audit a plan against the procedure standard (static checks + optional verify fuzzing)")
+    k.add_argument("--plan", help="plan.json to audit")
+    k.add_argument("--fuzz", type=int, default=0, metavar="N", help="also throw N random executed-result sets at verify and check its invariants")
+    k.add_argument("--seed", type=int, default=0)
+    k.add_argument("--list", action="store_true", help="print the standard (rules P1.., V1..) and exit")
 
     s = sub.add_parser("schema", help="write plan.schema.json and result.schema.json")
     s.add_argument("--out", default="schemas")
@@ -176,6 +183,28 @@ def _bind(args: argparse.Namespace) -> int:
     return 0
 
 
+def _check(args: argparse.Namespace) -> int:
+    if args.list:
+        for rule, text in STANDARD:
+            print(f"{rule:>4}  {text}")
+        return 0
+    try:
+        plan = HuntPlan.model_validate_json(Path(args.plan or "").read_text(encoding="utf-8"))
+    except (OSError, ValidationError, ValueError) as exc:
+        print(f"[-] cannot read the plan (use --plan plan.json): {exc}", file=sys.stderr)
+        return 2
+    findings = check_plan(plan)
+    if args.fuzz:
+        findings += fuzz_verify(plan, trials=args.fuzz, seed=args.seed)
+    fails = [f for f in findings if f.level == "FAIL"]
+    for f in findings:
+        print(f)
+    n_rules = len([r for r, _ in STANDARD if r.startswith("P")]) + (len([r for r, _ in STANDARD if r.startswith("V")]) if args.fuzz else 0)
+    print(f"[{'x' if fails else '+'}] {plan.plan_id}: {n_rules} rules, {len(fails)} FAIL, {len(findings) - len(fails)} WARN"
+          + (f" (verify fuzzed with {args.fuzz} random result sets, seed {args.seed})" if args.fuzz else ""))
+    return 6 if fails else 0
+
+
 def _verify(args: argparse.Namespace) -> int:
     plan_path = Path(args.plan)
     try:
@@ -210,6 +239,8 @@ def main(argv: list[str] | None = None) -> int:
         return _verify(args)
     if args.cmd == "bind":
         return _bind(args)
+    if args.cmd == "check":
+        return _check(args)
     write_schemas(args.out)
     print(f"[+] schemas written to {args.out}")
     return 0

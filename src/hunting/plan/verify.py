@@ -126,6 +126,8 @@ def _pivot_stages(leads: list[dict[str, Any]], plan: HuntPlan) -> list[Stage]:
     users = [lead["value"] for lead in leads if lead["kind"] == "user"][:2]
     oast = [o.value for s in plan.stages for o in s.observables if o.kind == "oast_domain" and o.basis == "from_poc"][:4]
     shells = " OR ".join(f'process_name="{p}"' for p in _SHELLS)
+    parents = next((m.group(1) for s in plan.stages if s.origin == "core" for q0 in s.queries if q0.data_source == "endpoint"
+                    for m in [re.search(r"parent_process_name IN \(([^)]*)\)", q0.spl)] if m), "")
 
     def q(stage: str, n: int, purpose: str, source: str, spl: str, fields: list[str], benign: str = "") -> Query | None:
         norm, errors, _ = check_spl(spl)
@@ -157,8 +159,9 @@ def _pivot_stages(leads: list[dict[str, Any]], plan: HuntPlan) -> list[Stage]:
         lit = spl_literal(host)
         if lit is None:
             continue
-        b.append(q("P2", len(b) + 1, f"Tiến trình đáng ngờ trên {host} (shell, công cụ tải về)", "endpoint",
-                   f"search index={{{{INDEX_ENDPOINT}}}} dest={lit} ({shells}) | stats count min(_time) as first max(_time) as last by parent_process_name, process_name, process | sort - count",
+        if parents:  # without a parent filter a shell on the host proves nothing (administrators run them too): skip rather than guess
+            b.append(q("P2", len(b) + 1, f"Tiến trình đáng ngờ trên {host} (shell, công cụ tải về)", "endpoint",
+                   f"search index={{{{INDEX_ENDPOINT}}}} dest={lit} parent_process_name IN ({parents}) ({shells}) | stats count min(_time) as first max(_time) as last by parent_process_name, process_name, process | sort - count",
                    ["parent_process_name", "process_name", "process", "count"], "Quản trị viên mở shell hợp lệ; so với tiến trình cha là dịch vụ bị khai thác."))
         for domain in oast:
             dl = spl_literal(f"*{domain}*")
@@ -252,11 +255,15 @@ def verify(plan: HuntPlan, bundle: ResultBundle) -> tuple[Verification, HuntPlan
                     issues.append(f"{stage.stage_id}: có kết quả nhưng gợi ý LLM chưa được ghi là đã chấp nhận (accepted_llm_stages): bỏ qua")
                 continue
             hits = sum(h for _, st, h, _ in states if st == "HIT")
-            verdicts.append(StageVerdict(stage_id=stage.stage_id, name=stage.name, status="HIT" if hits else "CLEAR", hits=hits,
+            llm_errors = [q.query_id for q, st, _, _ in states if st in ("ERROR", "NOT_RUN")]
+            verdicts.append(StageVerdict(stage_id=stage.stage_id, name=stage.name, status="HIT" if hits else ("INCOMPLETE" if llm_errors else "CLEAR"), hits=hits,
                                          notes=["gợi ý của LLM đã được người chấp nhận: kết quả chỉ để tham khảo, KHÔNG dùng để leo thang hay pivot"]))
             continue
         hits = sum(h for _, st, h, _ in states if st == "HIT")
-        truncated = any(t for _, st, _, t in states if st == "HIT")
+        # a search the executor says was cut off cannot support "nothing found", even if it reports zero rows
+        truncated = any(t for _, st, _, t in states if st in ("HIT", "ZERO"))
+        if any(st == "ZERO" and t for _, st, _, t in states):
+            issues.append(f"{stage.stage_id}: có truy vấn báo truncated nhưng 0 dòng (không nhất quán): không dùng làm bằng chứng 'không thấy'")
         errors = [q.query_id for q, st, _, _ in states if st in ("ERROR", "NOT_RUN")]
         if not stage.queries:
             errors = ["(giai đoạn không có truy vấn hợp lệ trong kế hoạch)"]
@@ -355,8 +362,8 @@ def verify(plan: HuntPlan, bundle: ResultBundle) -> tuple[Verification, HuntPlan
         stamp(nxt)
         reasons.append("Kế hoạch vòng sau là kế hoạch MỚI với plan_digest mới: người phải duyệt lại từ bước R0 trước khi chạy.")
         return done("REFINE", f"Chạy vòng {nxt.iteration} với các truy vấn pivot.", nxt)
-    if any(v.status == "INCOMPLETE" for v in verdicts):
-        reasons += [f"{v.stage_id}: " + "; ".join(v.notes) for v in verdicts if v.status == "INCOMPLETE"]
+    if any(v.status == "INCOMPLETE" and v.stage_id not in llm_ids for v in verdicts):
+        reasons += [f"{v.stage_id}: " + "; ".join(v.notes) for v in verdicts if v.status == "INCOMPLETE" and v.stage_id not in llm_ids]
         return done("RERUN_INCOMPLETE", "Một số truy vấn lỗi hoặc chưa chạy: chạy lại rồi gửi kết quả.")
     if any(v.status == "NO_DATA" for v in verdicts):
         reasons += [f"{v.stage_id}: " + "; ".join(v.notes) for v in verdicts if v.status == "NO_DATA"]

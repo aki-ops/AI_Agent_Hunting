@@ -67,6 +67,9 @@ python main.py bind --plan artifacts/plans/CVE-2021-44228/iter1/plan.json \
 # 3) xác minh; nếu cần sẽ tạo thư mục iter2/ với kế hoạch vòng sau
 python main.py verify --plan artifacts/plans/CVE-2021-44228/iter1/plan.json --results results.json
 
+# 4) kiểm kế hoạch có đúng quy trình không (20 quy tắc; --fuzz thử verify bằng kết quả ngẫu nhiên). Xem docs/BAO-CAO-KIEM-TRA-QUY-TRINH.md
+python main.py check --plan artifacts/plans/CVE-2021-44228/iter1/plan.json --fuzz 300
+
 # JSON Schema của hai tài liệu trao đổi
 python main.py schema --out schemas/
 ```

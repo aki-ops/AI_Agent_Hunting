@@ -24,6 +24,19 @@ MIN_LITERAL_LEN = 4
 _UNSAFE = re.compile(r'["\\`\[\]|\x00-\x1f]')
 _BROWSER_UA = re.compile(r"(?i)^mozilla/\d")
 _CODE_LIKE = re.compile(r"\.\*|\\[dwsb]|(?<!\$)\{[A-Za-z_][\w.]*\}|%s|%d|<[a-z_]+>")  # regex or a code placeholder, not a real value
+# Single-segment paths so common that `uri_path="*/all*"` would match half of any web log; and OS binaries every host has.
+# A path that carries an exploit (encoded traversal, NUL/CRLF injection, expression syntax) is an attempt, not background scanning.
+PAYLOAD_PATH = re.compile(r"(?i)%2e|%2f|%5c|%00|%0a|%0d|%25|\.\./|\.\.\\|\$\{|\\x[0-9a-f]{2}|;jsessionid|/\.\./")
+GENERIC_PATHS = frozenset({
+    "all", "request", "response", "script", "scripts", "test", "tests", "index", "login", "logout", "home", "api", "admin", "static",
+    "assets", "images", "img", "js", "css", "user", "users", "data", "file", "files", "upload", "download", "search", "get", "post",
+    "status", "health", "version", "info", "main", "default", "app", "web", "bin", "tmp", "etc", "usr", "var", "lib", "root",
+})
+SYSTEM_FILES = frozenset({
+    "svchost.exe", "cmd.exe", "powershell.exe", "pwsh.exe", "explorer.exe", "rundll32.exe", "regsvr32.exe", "msiexec.exe", "notepad.exe",
+    "calc.exe", "conhost.exe", "wscript.exe", "cscript.exe", "mshta.exe", "lsass.exe", "services.exe", "csrss.exe", "winlogon.exe",
+    "java.exe", "javaw.exe", "python.exe", "w3wp.exe", "curl.exe", "bash", "sh", "java", "python", "python3", "curl", "wget",
+})
 WEB_EXEC = {"jsp", "jspx", "php", "php5", "phtml", "asp", "aspx", "ashx", "cgi"}
 DROPPED_FILES = WEB_EXEC | {"war", "jar", "sh", "exe", "dll", "ps1", "bat"}
 DEFAULT_CHILDREN = ("sh", "bash", "dash", "zsh", "cmd.exe", "powershell.exe", "pwsh.exe", "whoami", "curl", "wget", "nc", "ncat")
@@ -100,6 +113,12 @@ def _values(bundle: IntelBundle, kind: str, notes: list[str]) -> list[str]:
         value = item.value.strip()
         if kind == "http_path":
             value = value.split("?", 1)[0]  # uri_path never contains the query string
+        if kind == "http_path" and value.strip("/").lower() in GENERIC_PATHS:
+            notes.append(f"bỏ http_path {value!r}: đoạn đường dẫn quá chung, truy vấn sẽ khớp rất nhiều yêu cầu hợp lệ")
+            continue
+        if kind == "file_name" and value.lower() in SYSTEM_FILES:
+            notes.append(f"bỏ file_name {value!r}: tệp hệ thống có trên mọi máy, tìm theo tên sẽ chỉ ra nhiễu")
+            continue
         if _CODE_LIKE.search(value):
             notes.append(f"bỏ {kind} {value[:40]!r}: giống biểu thức chính quy hoặc biến trong mã PoC, không phải giá trị thật")
             continue
@@ -141,11 +160,13 @@ def build_core(bundle: IntelBundle, max_rows: int) -> CoreResult:
     res = CoreResult()
     notes = res.notes
     uas = _values(bundle, "user_agent", notes)
-    paths = _values(bundle, "http_path", notes)
+    all_paths = _values(bundle, "http_path", notes)
+    payload_paths = [p for p in all_paths if PAYLOAD_PATH.search(p)]
+    paths = [p for p in all_paths if p not in payload_paths]
     uri_patterns = _values(bundle, "uri_pattern", notes)
     params = _values(bundle, "http_param", notes)
     headers = _values(bundle, "http_header", notes)
-    patterns = list(dict.fromkeys([*uri_patterns, *params, *headers]))[:MAX_LITERALS]
+    patterns = list(dict.fromkeys([*uri_patterns, *params, *headers, *payload_paths]))[:MAX_LITERALS]
     commands = [i.value for i in sorted((i for i in bundle.indicators if i.kind in ("command", "process")), key=lambda i: (-i.count, i.value))][:4]
     oast = _values(bundle, "oast_domain", notes)
     oast = [d for d in oast if not any(d != o and d.endswith("." + o) for o in oast)]  # www.x.cn adds nothing over x.cn
@@ -231,6 +252,9 @@ def build_core(bundle: IntelBundle, max_rows: int) -> CoreResult:
             "Đọc intel_digest.md và tự viết truy vấn, hoặc chọn PoC khác (--min-stars thấp hơn, --repo cụ thể)."
         )
 
+    def gap(stage_id: str, what: str, consequence: str) -> None:
+        res.manual_todo.append(f"Phần lõi KHÔNG có giai đoạn {stage_id} ({what}): {consequence}")
+
     def stage(sid: str, name: str, phase: str, techniques: list[str], sig: str, desc: str, queries: list[Query], observed: list[Observable], dep: str | None) -> Stage:
         return Stage(stage_id=sid, name=name, phase=phase, technique_ids=techniques, significance=sig,  # type: ignore[arg-type]
                      description=desc, observables=observed, data_sources=sorted({q.data_source for q in queries}),  # type: ignore[type-var]
@@ -247,13 +271,23 @@ def build_core(bundle: IntelBundle, max_rows: int) -> CoreResult:
         res.stages.append(stage("S2", "Gửi payload khai thác", "initial_access", ["T1190"], "indicator",
                                 "Yêu cầu chứa chuỗi payload, tham số hoặc header đặc trưng của PoC. Chứng minh có nỗ lực khai thác, chưa chứng minh thành công.",
                                 s2, obs([("uri_pattern", [p for p in uri_patterns if p in patterns]), ("http_param", [p for p in params if p in patterns]),
-                                         ("http_header", [p for p in headers if p in patterns])]), previous))
+                                         ("http_header", [p for p in headers if p in patterns]),
+                                         ("http_path", [p for p in payload_paths if p in patterns])]), previous))
         previous = "S2"
     if s3:
         res.stages.append(stage("S3", "Dấu hiệu thành công và hậu khai thác", "execution", ["T1059", "T1071", "T1505.003"], "impact",
                                 "Dịch vụ bị khai thác kết nối ra ngoài (DNS/HTTP tới tên miền out-of-band), tạo tiến trình con bất thường hoặc có tệp thực thi mới "
                                 "(webshell). Mọi kết quả khớp cần người săn xem ngay.",
                                 s3, obs([("oast_domain", oast), ("file_name", dropped), ("command", commands if res.parent_names else [])]), previous))
+    have = {s.stage_id for s in res.stages}
+    if res.stages:  # a silent hole would read as "nothing to look for": name every missing stage
+        if "S1" not in have:
+            gap("S1", "thăm dò", "PoC đã đọc không có User-Agent hay đường dẫn đủ cụ thể; bỏ qua nhiễu quét nền là chấp nhận được.")
+        if "S2" not in have:
+            gap("S2", "nỗ lực khai thác", "PoC đã đọc không có chuỗi payload, tham số hay header đủ cụ thể. Việc phát hiện nỗ lực khai thác chưa được phủ: "
+                "người săn đọc advisory của hãng và bổ sung dấu hiệu (ví dụ đường dẫn, header hoặc cookie đặc trưng) rồi đưa qua bước duyệt (R0).")
+        if "S3" not in have:
+            gap("S3", "hậu khai thác", "không có tên miền out-of-band, tệp do PoC tạo hay họ tiến trình để tìm. Chưa có cách phát hiện khai thác thành công.")
     return res
 
 
