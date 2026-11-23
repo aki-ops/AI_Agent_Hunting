@@ -267,7 +267,7 @@ AI_Agent_Hunting/
 ├── scripts/                # nạp BOTS v1 vào SQLite
 ├── tests/unit/             # 146 bài kiểm thử
 ├── results/botsv1-peak-run/# kết quả đã commit
-└── docs/                   # kiến trúc, định dạng PoC, PREPARE-WORKFLOW, báo cáo, thesis/, images/
+└── docs/                   # BAO-CAO-TONG-HOP.md, HUONG-DAN-SU-DUNG.md, LUONG-HOAT-DONG.md, thesis/, images/
 ```
 
 ## Phụ lục H. Bảng thuật ngữ

@@ -1,0 +1,183 @@
+# Hướng dẫn sử dụng — AI_Agent_Hunting
+
+Tất cả lệnh dưới đây chạy từ thư mục gốc của kho. Trên Windows dùng `.venv\Scripts\python.exe`, trên Linux/macOS dùng `.venv/bin/python`.
+
+## 1. Cài đặt
+
+```bash
+python -m venv .venv
+.venv\Scripts\activate            # Windows;  source .venv/bin/activate trên Linux/macOS
+pip install -e ".[dev]"           # lõi tất định, KHÔNG cần LLM
+pip install -e ".[peak]"          # tuỳ chọn: PEAK Assistant cho pha Prepare
+cp .env.example .env              # rồi điền LLM_ENDPOINT, LLM_API_KEY, LLM_MODEL
+```
+
+Kiểm tra môi trường:
+
+```bash
+.venv\Scripts\python.exe -m pytest tests -q     # kỳ vọng: 247 passed
+.venv\Scripts\python.exe -m ruff check .
+```
+
+## 2. `.env`
+
+Endpoint chỉ cần base URL hoặc URL đầy đủ; hàm đọc cấu hình tự bỏ hậu tố `/chat/completions`.
+
+```dotenv
+LLM_ENDPOINT=https://<host>/v1          # hoặc .../v1/chat/completions
+LLM_API_KEY=<key>
+LLM_MODEL=<model>
+LLM_TIMEOUT=600
+LLM_MAX_TOKENS=16000
+```
+
+| Biến | Tác dụng |
+|---|---|
+| `LLM_API_KEYS` | key dự phòng, phẩy hoặc khoảng trắng. Chỉ xoay khi 401/403/429/hạn mức, và **hết key trước khi đổi model** |
+| `LLM_MODEL_FALLBACKS` | model dự phòng, thử sau khi key hết; chuyển là dính cho cả lượt chạy |
+| `LLM_TEMPERATURE` | cho judge/advisor; `0` = ổn định nhất, `none` = mặc định provider |
+| `LLM_MIN_INTERVAL` | giãn cách giữa các lời gọi (model free bị giới hạn) |
+| `LLM_CACHE_DIR`, `LLM_CACHE=0` | cache completion (mặc định `artifacts/.cache/llm`); tắt bằng `LLM_CACHE=0` |
+| `LLM_TRACE_FILE`, `LLM_TRACE=0` | trace mỗi lời gọi (mặc định `artifacts/traces/llm.jsonl`) |
+| `GITHUB_TOKEN` | nâng hạn mức GitHub 60 → 5.000 request/giờ (chỉ gửi tới `api.github.com`) |
+| `NVD_API_KEY` | nâng hạn mức NVD |
+| `HUNTING_FAMILIES` | đường dẫn khác cho `configs/families.yaml` |
+
+**Không commit `.env`** (chứa khoá thật). `.env.example` chỉ giữ placeholder.
+
+## 3. Lập kế hoạch săn
+
+```bash
+# từ CVE (cần PoC công khai đủ sao)
+.venv\Scripts\python.exe main.py plan --cve CVE-2021-44228 --min-stars 500
+
+# từ một repo PoC cụ thể, hoặc từ khoá
+.venv\Scripts\python.exe main.py plan --repo fullhunt/log4j-scan
+.venv\Scripts\python.exe main.py plan --query "spring4shell poc" --min-stars 200
+
+# không gọi LLM (chỉ lõi tất định; cùng core_digest với mọi model)
+.venv\Scripts\python.exe main.py plan --cve CVE-2021-44228 --offline
+
+# bỏ PEAK Assistant cho nhanh và ít token
+.venv\Scripts\python.exe main.py plan --cve CVE-2021-44228 --no-peak
+```
+
+Cờ hay dùng: `--out DIR` (mặc định `artifacts/plans`), `--lookback 14d`, `--max-rows 200`, `--max-queries 30`, `--max-iterations 3`, `--token-budget N` (0 = không giới hạn), `--peak-timeout 420`, `--refresh`.
+
+Đầu ra mỗi kế hoạch:
+
+```text
+artifacts/plans/CVE-2021-44228/
+├── intel.json                  # tình báo thô đã thu
+├── intel_digest.md             # văn bản đưa cho LLM (đã đánh dấu untrusted)
+├── plan.schema.json            # JSON Schema của hợp đồng
+├── result.schema.json
+└── iter1/
+    ├── plan.json               # bản máy đọc
+    ├── plan.md                 # kế hoạch cho người đọc
+    ├── RUNBOOK.md              # quy trình từng bước có cổng người
+    ├── queries.spl             # mẫu truy vấn có placeholder
+    └── result.template.json    # mẫu để đội Execute điền
+```
+
+Đọc `plan.md` trước, rồi `RUNBOOK.md`. Kết quả cuối in ra: `core_digest` (không đổi theo model), `plan_digest` (phải chép vào kết quả), số truy vấn lõi, số gợi ý LLM, số token.
+
+## 4. Gắn chỉ mục thật rồi chạy
+
+Người duyệt đọc `plan.md`, ánh xạ mỗi nguồn sang **một** chỉ mục thật, chọn cửa sổ tuyệt đối:
+
+```bash
+.venv\Scripts\python.exe main.py bind --plan artifacts/plans/CVE-2021-44228/iter1/plan.json \
+    --map web=web_prod --map dns=dns_prod --map proxy=proxy_prod --map endpoint=edr_prod \
+    --earliest 2026-11-01T00:00:00Z --latest 2026-11-08T00:00:00Z [--accept-llm L1,L2]
+```
+
+`bind` từ chối cả lô (không ghi tệp nào) khi: `index=*`, chỉ mục nội bộ, thiếu ánh xạ, cửa sổ đảo/quá 90 ngày/ở tương lai, còn placeholder, thiếu `head N`.
+
+## 5. Xác minh kết quả
+
+Đội Execute chạy theo `RUNBOOK.md`, điền `result.template.json` → `results.json` (bắt buộc `plan_digest`, `approved_by`, `approved_at`):
+
+```bash
+.venv\Scripts\python.exe main.py verify --plan artifacts/plans/CVE-2021-44228/iter1/plan.json --results results.json
+```
+
+Bảy kết quả: `ESCALATE_AFFECTED`, `REFINE` (sinh `iter2/`), `COLLECT_DATA`, `RERUN_INCOMPLETE`, `ACCEPT_NO_EVIDENCE`, `STOP_REVIEW`, `REJECT_RESULTS`. Không LLM ở bước này.
+
+## 6. Kiểm quy trình và xuất schema
+
+```bash
+.venv\Scripts\python.exe main.py check --plan artifacts/plans/CVE-2021-44228/iter1/plan.json --fuzz 300
+.venv\Scripts\python.exe main.py check --list          # in 20 quy tắc
+.venv\Scripts\python.exe main.py schema --out schemas/
+```
+
+Kỳ vọng: `20 rules, 0 FAIL`. WARN là ghi chú chất lượng, không phải lỗi.
+
+## 7. Harness nền (M-LTH)
+
+```python
+from hunting.harness import Harness, Tool
+from hunting.llm import build_llm
+
+harness = Harness(
+    build_llm(".env"),
+    [Tool("now", "Current UTC time.", {}, lambda args: "2026-11-23T00:00:00Z")],
+    max_steps=4,
+    trace_file="artifacts/traces/harness.jsonl",
+)
+result = harness.run("What time is it? Use the tool, then answer in one sentence.")
+print(result.answer, result.stopped, result.to_dict()["steps"])
+```
+
+Hợp đồng với model: đúng **một** object `{"thought","tool","args"}` hoặc `{"thought","final"}`. Sai thì gửi lại (≤ `attempts`); tool lỗi thành `ERROR: ...` và vòng tiếp tục; gọi trùng `tool+args` liền nhau thì không chạy lại.
+
+Muốn thành M-LTH thật, chỉ cần thêm một tool đọc dữ liệu (ví dụ `query_events` trên CDB); không sửa gì trong harness.
+
+## 8. Pipeline lab trên BOTS v1 (tuỳ chọn)
+
+```bash
+.venv\Scripts\python.exe main.py --poc-dir pocs --db data/botsv1_eval.sqlite
+.venv\Scripts\python.exe main.py --poc pocs/poc-joomla-rce.json --window 2016-08-10T21:36:00Z/2016-08-10T22:00:00Z
+.venv\Scripts\python.exe main.py --poc-dir pocs --offline          # không LLM
+.venv\Scripts\python.exe main.py --poc-dir pocs --redact           # che host/user/IP trước khi gửi LLM
+```
+
+Cờ: `--judge-votes N` (mặc định 3), `--token-budget N`, `--no-cache`, `--refresh-prepare`, `--out DIR`.
+Kết quả: `artifacts/runs/<thời gian>/` gồm `summary.md` và mỗi PoC có `recommendation.md/.json`, `peak_able.md`, `peak_hunt_plan.md`, `act/` (backlog, stakeholder, `spl_validation.json`).
+
+Dữ liệu: `data/botsv1_eval.sqlite` (git-ignored). Dựng lại bằng `scripts/ingest_botsv1_eval.py`.
+
+## 9. Xử lý sự cố
+
+| Hiện tượng | Nguyên nhân | Cách xử lý |
+|---|---|---|
+| `UnicodeEncodeError` khi in tiếng Việt | console Windows cp1252 | đã tự chuyển UTF-8 lúc khởi động; nếu vẫn lỗi đặt `PYTHONIOENCODING=utf-8` |
+| `rate limit reached for api.github.com` | 60 request/giờ không token | điền `GITHUB_TOKEN` |
+| Kế hoạch chỉ có 1 truy vấn lõi | không lấy được PoC (rate limit) → chỉ còn dữ kiện CVE | kiểm tra cảnh báo `[!]` ở đầu ra, chạy lại sau khi hết hạn mức |
+| PEAK chạy rất lâu | vòng planner/critic không giới hạn, model viết dài | `PEAK_MAX_TURNS=10` (hoặc thấp hơn) và `--peak-timeout 150`; hoặc `--no-peak` |
+| Chạy lại tốn token | cache bị tắt/đổi thư mục | kiểm tra `LLM_CACHE`, `LLM_CACHE_DIR` |
+| Gợi ý không đổi dù sửa prompt | cache còn bản cũ | xoá `artifacts/.cache/llm` hoặc `LLM_CACHE=0` |
+| `tokens` trong kế hoạch khác lần trước | phần lõi đổi hình dạng | so `core_digest`; LLM đổi thì `plan_digest` đổi |
+| Cảnh báo `Resolved model mismatch` | autogen ước lượng token theo tên model | vô hại; chỉ là cảnh báo |
+| `check` báo WARN `P13` | gợi ý LLM không có chuỗi từ PoC | đúng bản chất, người duyệt xem kỹ |
+| `check` báo WARN `P5` | có từ trông như ngoại ngữ | thường là tên công cụ (`marshalsec`) — bỏ qua được |
+
+## 10. Chạy test và đọc kết quả mẫu
+
+```bash
+.venv\Scripts\python.exe -m pytest tests -q
+```
+
+| Nhóm test | Nội dung |
+|---|---|
+| `test_intel_plan.py` | fetcher, allow-list, digest, dựng kế hoạch |
+| `test_plan_controls.py` | độc lập model, bind, runbook |
+| `test_conformance.py` | 20 quy tắc + fuzz `verify` |
+| `test_core_coverage.py` | đuôi tệp lạ, tiến trình con tuỳ biến, `families.yaml` |
+| `test_llm_ops.py` | fallback, key pool, judge votes, chu kỳ PEAK |
+| `test_llm_cache_trace.py` | cache completion + trace |
+| `test_harness.py` | vòng harness, sửa lời gọi, tool lỗi, trace |
+| `test_pipeline.py`, `test_act.py`, `test_cdb_adapter.py` | pipeline lab |
+
+Kết quả mẫu đã kiểm chứng: `results/prepare-multi-poc-v04/` (4 PoC) và `results/botsv1-peak-run/`.

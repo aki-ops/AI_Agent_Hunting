@@ -1,10 +1,10 @@
 # AI Agent Hunting — Project Context (v7)
 
-Read `docs/ARCHITECTURE.md` for the pipeline, the recommendation rules and known limits.
+Read `docs/LUONG-HOAT-DONG.md` for the pipeline and where each piece lives, `docs/BAO-CAO-TONG-HOP.md` for the recommendation rules, evidence and known limits, and `docs/HUONG-DAN-SU-DUNG.md` to run it.
 
 ## Two workflows
 
-1. **Prepare-only (current direction)**: `main.py plan --cve ...` -> `src/hunting/intel/` (NVD, GitHub) -> `src/hunting/plan/` (`build.py` LLM + `safety.py` checks -> `HuntPlan`) -> another team executes -> `main.py verify` (`plan/verify.py`) decides accept / pivot round. See `docs/PREPARE-WORKFLOW.md`.
+1. **Prepare-only (current direction)**: `main.py plan --cve ...` -> `src/hunting/intel/` (NVD, GitHub) -> `src/hunting/plan/` (`build.py` LLM + `safety.py` checks -> `HuntPlan`) -> another team executes -> `main.py verify` (`plan/verify.py`) decides accept / pivot round. See `docs/LUONG-HOAT-DONG.md`.
 2. **Lab harness** on public BOTS v1 data (below).
 
 ## Flow (lab harness)

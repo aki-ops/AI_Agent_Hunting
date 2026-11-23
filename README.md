@@ -54,7 +54,7 @@ python main.py verify --plan artifacts/plans/CVE-2021-44228/iter1/plan.json --re
 python main.py schema --out schemas/                           # JSON Schema của HuntPlan và ResultBundle
 ```
 
-Chi tiết, hợp đồng dữ liệu, mô hình an toàn và giới hạn: [`docs/PREPARE-WORKFLOW.md`](docs/PREPARE-WORKFLOW.md). Pipeline
+Chi tiết, hợp đồng dữ liệu, mô hình an toàn và giới hạn: [`docs/BAO-CAO-TONG-HOP.md`](docs/BAO-CAO-TONG-HOP.md). Pipeline
 Prepare→Execute→Act bên dưới vẫn còn, dùng làm bộ thử cục bộ trên dữ liệu BOTS v1 công khai.
 
 ## Kết quả chạy thử v0.4 và đối chiếu 3 tiêu chí
@@ -94,9 +94,9 @@ PoC/CVE công khai ─► gather ─┬─► CORE (mã, tất định) ──�
 | 2. Người quyết định từng bước | **Có ở mức cơ chế** | Runbook 27 bước, mỗi truy vấn một bước kèm "ghi lại" và "dừng nếu"; kết quả thiếu người duyệt hoặc sai `plan_digest` bị `REJECT_RESULTS` (thử 2 kịch bản); `verify` chỉ gợi ý, luôn `human_required` | Chưa có đội Execute và người thật chạy theo runbook. Cổng duyệt chỉ kiểm được tên người và digest, không kiểm được họ có đọc |
 | 3. SPL an toàn, đúng ngày giờ | **Có ở mức kiểm tra tĩnh** | `bind` từ chối `index=*`, `_internal`, thiếu ánh xạ, cửa sổ 200 ngày, cửa sổ tương lai (5/5 bị chặn, không ghi file); mốc thời gian luôn là epoch tuyệt đối, tối đa 90 ngày; bắt buộc `head N`; cấm `eventstats`/`streamstats`/`mvexpand`, group theo `_raw`, `limit=0`. 18 truy vấn của kế hoạch này qua `lint_bound` | **Chưa chạy trên Splunk thật**: tên trường CIM, `tstats`, tải thực tế chưa kiểm. Không thay được hạn mức tìm kiếm theo vai trò phía Splunk |
 
-**Kiểm tra quy trình trên nhiều PoC.** `python main.py check --plan plan.json --fuzz 300` kiểm 20 quy tắc (14 cho kế hoạch, 6 cho `verify` bằng 300 bộ kết quả ngẫu nhiên); 4 PoC đều đạt 20/20 sau khi sửa các lỗi tìm được. Định nghĩa "quy trình đạt chuẩn", cách từ PoC ra kế hoạch (có tách chuỗi tấn công không), cách lấy chỉ mục Splunk và số token mỗi lượt (khoảng 14–17 nghìn khi bỏ PEAK, khoảng 104 nghìn khi có PEAK, 0 cho `bind`/`verify`/`check`): [`docs/BAO-CAO-KIEM-TRA-QUY-TRINH.md`](docs/BAO-CAO-KIEM-TRA-QUY-TRINH.md).
+**Kiểm tra quy trình trên nhiều PoC.** `python main.py check --plan plan.json --fuzz 300` kiểm 20 quy tắc (14 cho kế hoạch, 6 cho `verify` bằng 300 bộ kết quả ngẫu nhiên); 4 PoC đều đạt 20/20 sau khi sửa các lỗi tìm được. Định nghĩa "quy trình đạt chuẩn", cách từ PoC ra kế hoạch (có tách chuỗi tấn công không), cách lấy chỉ mục Splunk và số token mỗi lượt (khoảng 14–17 nghìn khi bỏ PEAK, khoảng 104 nghìn khi có PEAK, 0 cho `bind`/`verify`/`check`): [`docs/BAO-CAO-TONG-HOP.md`](docs/BAO-CAO-TONG-HOP.md).
 
-Kiểm thử: 203 test pass. Kế hoạch bằng `--offline` (không LLM) chạy được toàn bộ; xem [`docs/PREPARE-WORKFLOW.md`](docs/PREPARE-WORKFLOW.md) mục 5b.
+Kiểm thử: 247 test pass. Kế hoạch bằng `--offline` (không LLM) chạy được toàn bộ; xem [`docs/HUONG-DAN-SU-DUNG.md`](docs/HUONG-DAN-SU-DUNG.md).
 
 ## Cài đặt (Python ≥ 3.12)
 
@@ -183,8 +183,8 @@ ruff check .
 | `src/hunting/recommend.py` | luật khuyến nghị + advisor |
 | `src/hunting/pipeline.py`, `cli.py`, `report.py` | điều phối, CLI, báo cáo |
 | `pocs/` | PoC mẫu (BOTS v1) |
-| `docs/ARCHITECTURE.md`, `docs/BAO-CAO-PEAK-ASSISTANT.md` | kiến trúc, luật khuyến nghị, giới hạn; báo cáo thay đổi và kết quả |
-| `src/hunting/intel/`, `src/hunting/plan/`, `plan_cli.py` | hướng Prepare-only: tình báo công khai → `HuntPlan` → `verify` (xem mục đầu và `docs/PREPARE-WORKFLOW.md`) |
+| `docs/` (3 tệp) | `BAO-CAO-TONG-HOP.md` (báo cáo + kế hoạch), `HUONG-DAN-SU-DUNG.md` (cách chạy), `LUONG-HOAT-DONG.md` (luồng + vị trí mã) |
+| `src/hunting/intel/`, `src/hunting/plan/`, `plan_cli.py` | hướng Prepare-only: tình báo công khai → `HuntPlan` → `verify` (xem `docs/LUONG-HOAT-DONG.md`) |
 | `configs/families.yaml` | họ sản phẩm → tiến trình cha, để một site tự sửa/tự thêm mà không đọc mã (tuỳ chọn; thiếu tệp vẫn chạy) |
 | `src/hunting/harness/` | **harness nền**: vòng lặp có chặn `LLM → JSON một bước → tool → quan sát → tiếp`, sửa lời gọi hỏng, chặn gọi trùng, transcript + trace. Không chứa tool nghiệp vụ nào — người dùng tự truyền `Tool` vào |
 | (lịch sử git) | engine v6 (ClaimGraph) và tài liệu cũ nằm trong lịch sử git: `git checkout v6-engine-final` (commit `9d49fe1`, có trong lịch sử nhánh `huy`) |

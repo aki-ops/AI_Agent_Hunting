@@ -1,0 +1,225 @@
+# Báo cáo tổng hợp — AI_Agent_Hunting
+
+- **Trạng thái:** báo cáo hợp nhất (thay cho các bản rời trước đây)
+- **Nhánh:** `huy` · **Ngày:** 2026-11-23
+- **Kiểm thử tại thời điểm viết:** `pytest tests -q` → **247 passed**, `ruff check` sạch
+- **Tài liệu liên quan:** [`HUONG-DAN-SU-DUNG.md`](HUONG-DAN-SU-DUNG.md) (cách chạy), [`LUONG-HOAT-DONG.md`](LUONG-HOAT-DONG.md) (luồng + vị trí mã)
+
+## 0. Quy ước trung thực
+
+| Nhãn | Nghĩa |
+|---|---|
+| **[ĐÃ KIỂM CHỨNG]** | có test tự động, hoặc có kết quả chạy lưu trong `results/`/`artifacts/` |
+| **[CHƯA KIỂM CHỨNG]** | có mã nhưng chưa chạy trên môi trường thật |
+| **[KẾ HOẠCH]** | mới là thiết kế, chưa có mã |
+
+## 1. Hệ thống làm gì
+
+Từ một lỗ hổng/PoC công khai, hệ thống tạo **kế hoạch săn** có schema: giả thuyết, các giai đoạn tấn công theo ATT&CK, dấu vết từng giai đoạn, truy vấn SPL chỉ đọc có placeholder, giới hạn, điểm dừng, truy vấn kiểm tra độ phủ nguồn, và quy trình từng bước có cổng người duyệt.
+
+Hệ thống **không** chạy PoC, **không** kết nối SIEM, **không** tự chạy truy vấn, **không** tự kết luận. Nó đề xuất; người duyệt; đội khác chạy; hệ thống đọc kết quả và đề xuất bước tiếp.
+
+**Hình 1. Ranh giới trách nhiệm.**
+
+```mermaid
+flowchart TD
+    A["PoC công khai: NVD, CISA KEV, GitHub"] --> B["Thu tình báo + trích dấu vết (mã)"]
+    B --> C["Lõi kế hoạch: mã, không phụ thuộc model"]
+    B --> D["LLM: gợi ý có nhãn, qua bộ kiểm SPL"]
+    C --> E["HuntPlan + RUNBOOK + digest"]
+    D --> E
+    E --> F{"Người duyệt R0"}
+    F -->|"từ chối"| C
+    F -->|"duyệt"| G["bind: index thật + cửa sổ tuyệt đối"]
+    G --> H["Đội Execute chạy trên Splunk của họ"]
+    H --> I["verify: 7 quyết định, không LLM"]
+    I --> J{"Người quyết định cuối"}
+    J -->|"REFINE"| F
+```
+
+## 2. Framework sử dụng
+
+- **PEAK** (Splunk SURGe: Prepare / Execute / Act with Knowledge) — khung quy trình, chia ranh giới trách nhiệm.
+- **ABLE** (Actor, Behavior, Location, Evidence) — mỗi dấu vết gắn `from_poc` hoặc `inferred`.
+- **MITRE ATT&CK** — mã kỹ thuật bị lọc theo `T\d{4}(\.\d{3})?`.
+- **Splunk CIM** — tên trường trung lập để kế hoạch dùng được ở nhiều triển khai.
+- **PEAK Assistant** (Cisco Talos) — chỉ làm *tham khảo có nhãn*, không phải nguồn sự thật.
+- Kỹ thuật: Python ≥ 3.12, `pydantic` strict (`extra="forbid"`), JSON Schema, SHA-256 trên JSON chuẩn hoá, `pytest` + `ruff`.
+
+**Hình 2. Ánh xạ PEAK.**
+
+```mermaid
+flowchart LR
+    P["Prepare — mã tất định + LLM gợi ý"] --> E["Execute — đội khác"]
+    E --> A["Act — máy đề xuất, người quyết"]
+    A --> K["Knowledge — digest, nhãn, lead"]
+    K -->|"vòng sau / backlog"| P
+```
+
+## 3. Bất biến thiết kế (không được phá)
+
+1. **LLM không tạo bằng chứng.** Bản ghi chỉ đến từ nguồn.
+2. **Đầu ra LLM không bao giờ được thực thi trực tiếp.** Mọi truy vấn qua `check_spl`, rồi `lint_bound`; hỏng thì gửi lại sửa (≤3 lượt) rồi loại.
+3. **Lõi không phụ thuộc model.** `core_digest` chỉ băm phần mã dựng.
+4. **Gợi ý LLM không quyết định.** Không có `escalate`, `verify` bỏ qua, người chấp nhận từng cái.
+5. **Rỗng ≠ sạch.** `COLLECT_DATA`, `NO_DATA`, `ACCEPT_NO_EVIDENCE` là ba trạng thái khác nhau.
+6. **Hậu khai thác phải neo vào dịch vụ bị tấn công.** Truy vấn tiến trình trên endpoint bắt buộc lọc `parent_process_name`; thiếu thì loại, không đoán.
+7. **Người duyệt là dữ liệu.** `approved_by`, `approved_at`, `plan_digest` bắt buộc trong kết quả; sai thì `REJECT_RESULTS`.
+8. **Một chỉ mục thật, một cửa sổ tuyệt đối ≤ 90 ngày, `head N` bắt buộc.**
+9. **Không có mã PoC nào được chạy.** Chỉ đọc văn bản qua ba host cố định.
+
+## 4. Đã đạt được (kèm bằng chứng)
+
+### 4.1. Prepare-only
+
+| Hạng mục | Trạng thái | Bằng chứng |
+|---|---|---|
+| Lõi tất định S1/S2/S3 | **[ĐÃ KIỂM CHỨNG]** | `src/hunting/plan/core.py`; `tests/unit/test_core_coverage.py` |
+| Kiểm tĩnh SPL hai lớp | **[ĐÃ KIỂM CHỨNG]** | `src/hunting/plan/safety.py`; `test_conformance.py` |
+| 20 quy tắc quy trình + fuzz `verify` 300 bộ | **[ĐÃ KIỂM CHỨNG]** | `src/hunting/plan/conformance.py`; 4/4 PoC đạt 20/20 trong `results/prepare-multi-poc-v04/*/check.txt` |
+| `verify` 7 quyết định, có chữ ký digest | **[ĐÃ KIỂM CHỨNG]** | `src/hunting/plan/verify.py` |
+| `bind` từ chối ánh xạ nguy hiểm | **[ĐÃ KIỂM CHỨNG]** | `src/hunting/plan/render.py`; `test_plan_controls.py` |
+| Runbook cổng người | **[ĐÃ KIỂM CHỨNG]** | `src/hunting/plan/runbook.py`; Log4Shell sinh 27 bước, 14 bước có câu hỏi người |
+
+### 4.2. Tái lập được, dù đổi provider
+
+- Cùng tình báo → cùng `core_digest`. Log4Shell giữ `ab80eec6…` qua 5 cấu hình (không LLM, khoá 401, model 404, hai model thật).
+- Spring4Shell chạy lại trên provider khác (Hinoki) ra `d69081a0…`, **trùng khít** bản ghi `results/prepare-multi-poc-v04/spring4shell/`.
+- Sau khi lõi đổi hình dạng (mục 4.3), digest đổi một lần rồi ổn định lại.
+
+### 4.3. Ba lỗ "ra ngoài danh sách" đã vá
+
+| Lỗ | Trước | Sau |
+|---|---|---|
+| Đuôi tệp lạ (`.phar`, `.cfm`) | không truy vấn, **không ghi chú** | vẫn tìm trên endpoint + `notes` nêu rõ |
+| Tên tiến trình con tuỳ biến | hụt | thêm truy vấn "mọi tiến trình con của dịch vụ", loại trừ chính nó để khỏi bắt fork |
+| Họ sản phẩm lạ | hụt | `configs/families.yaml` + đối chiếu **CPE trước** văn xuôi |
+
+### 4.4. Tầng LLM đạt mức harness
+
+| Lớp harness | Có? | Bằng chứng |
+|---|---|---|
+| Truy cập model | Có | `llm.py`: retry backoff, fallback model, xoay key, timeout |
+| Hợp đồng đầu ra + sửa | Có | `plan/build.py` (`attempts=3`), `harness/loop.py` (`attempts=2`) |
+| **Vòng tool** | Có | `src/hunting/harness/loop.py` (mới) |
+| Cache completion | Có | cùng request → 0 token, cùng `plan_digest` |
+| Trace | Có | `artifacts/traces/llm.jsonl`, `agent="harness"` |
+| Ngân sách | Có | `METER`, `--token-budget`; cache hit vẫn bị trừ |
+| Guardrail | Có | `safety.py`, digest, cổng người |
+| Human-in-the-loop | Có | runbook + `human_required=true` |
+
+**Hình 3. Ranh giới tin cậy.**
+
+```mermaid
+flowchart TD
+    subgraph U["Không tin cậy"]
+        A["README, mã PoC, văn bản CVE"]
+    end
+    subgraph T["Ta kiểm soát"]
+        B["Trích dấu vết"] --> C["Lõi: mã"]
+        B --> D["LLM: gợi ý"]
+        C --> E["check_spl"]
+        D --> E
+        E --> F["digest + nhãn xuất xứ"]
+    end
+    subgraph X["Đội khác"]
+        G["Splunk của họ"]
+    end
+    F --> I{"Người duyệt"} --> G --> J{"Quyết định cuối"}
+```
+
+### 4.5. Chi phí và tốc độ
+
+| Cấu hình | Lời gọi | Token | Ghi chú |
+|---|---|---|---|
+| `plan --no-peak` | 2 | 14–17 nghìn | chuẩn |
+| `plan` + PEAK | 4–5 | 30–52 nghìn | planner/critic viết dài |
+| Lần chạy cũ có PEAK | 7 | 104 nghìn | trước khi giảm đầu vào |
+| `bind`/`verify`/`check`/pivot | 0 | 0 | thuần mã |
+| Chạy lại cùng input (cache) | 0 thật | 0 | 17,8s → 0,0s, digest y hệt |
+
+### 4.6. Pipeline lab trên BOTS v1 (nhánh phụ, giữ làm bộ thử)
+
+0 FP trên 4,38 triệu dòng benign; Joomla RCE MATCHED trên 19,7 nghìn dòng tấn công thật; judge `INCONCLUSIVE 0,82` — kết luận **đúng** vì chỉ thấy recon, thiếu payload khai thác.
+
+## 5. Chưa kiểm chứng (nói trước)
+
+- **Chưa chạy SPL trên Splunk thật**: tên trường CIM, `tstats` độ phủ, hiệu năng chưa đo.
+- **`verify` chưa nhận kết quả thật** của một đội Execute; mới fuzz bằng kết quả sinh ngẫu nhiên.
+- Recall mới đo **1 pha** (Joomla web). Các pha khác cần thêm sourcetype.
+- Cổng duyệt chỉ kiểm được tên người + digest, **không** kiểm được người đó có đọc.
+- `check` chứng minh kế hoạch đúng *quy trình*, không chứng minh *đúng nội dung phát hiện*.
+- Lõi hẹp: chỉ tìm chuỗi có trong PoC/CVE; không suy luận biến thể.
+- Bộ phát hiện từ ngoại ngữ là heuristic (ví dụ báo nhầm `marshalsec`, `tomcatwar`).
+
+## 6. Ba loại săn của PEAK: đang ở đâu
+
+| Loại | Ý nghĩa | Trạng thái |
+|---|---|---|
+| Hypothesis-driven | Người săn đặt giả thuyết từ PoC | **Đã có** (hướng chính) |
+| **M-ATH** (Model-Assisted) | Mô hình **hỗ trợ** xếp hạng/phân loại trên tập ứng viên | **Một phần**: `poc/judge.py` đã đúng hình dạng (verdict + đa số phiếu + fail-closed); thiếu **bộ sinh ứng viên** |
+| **M-LTH** (Model-Led) | Model **dẫn dắt**: tự chọn việc để xem | **Nền đã có**: `harness/` chạy được; thiếu tool đọc dữ liệu |
+| Baseline | So với đường cơ sở | **Một phần**: `act.py` có định dạng đầu ra; thiếu bộ dựng baseline |
+
+Điểm cần nói rõ trong mọi báo cáo: **M-ATH hiện tại không phải agent** — nó là bộ phân loại được gọi sau một lượt chạy tất định. Chỉ khi nối harness + tool truy vấn mới thành M-LTH.
+
+## 7. Kế hoạch phát triển
+
+| Pha | Nội dung | Nghiệm thu | Thời lượng |
+|---|---|---|---|
+| 0 | Hợp nhất `huy`/`tune`, cổng adapter Splunk, dọn results | `pytest` xanh, adapter chạy trong container | 1–1,5 tuần |
+| 1 | Chạy thật trên Splunk; đo và cắt token đọc schema | 4/4 kế hoạch chạy hết; `cost_verdict`; token giảm ≥ 40% | 2–3 tuần |
+| 2 | Act thật: truyền `live_checker`, CLI `act`, backlog cấp hunt, stakeholder 1 trang, gói IR | 3 `kind` gọi được từ CLI; escalate sinh đủ gói | 0,5–1 tuần |
+| 3 | `scope.yaml` + `max_duration` thành đầu vào thật | scope rỗng → "không áp dụng", không sinh 18 truy vấn | 1 tuần |
+| 4 | Tool `query_events` trên CDB → **M-LTH** đầu-cuối | một câu hỏi → chuỗi tool có trace, kết luận đọc được | 1–2 tuần |
+| 5 | Baseline hunting | lệch cấy vào dữ liệu thử được phát hiện | 1–1,5 tuần |
+| 6 | Vòng tri thức: ghi quyết định của người, đo tỉ lệ chấp nhận gợi ý | báo cáo tháng, không cần LLM tổng hợp | 2 tuần |
+
+## 8. Chỉ số theo dõi
+
+| Chỉ số | Hiện tại | Đích |
+|---|---|---|
+| FP trên tập benign | 0 / 4,38M (CDB) | ≤ 1e-5 trên Splunk thật |
+| Recall theo pha | 1 pha | ≥ 3 pha |
+| Quy tắc `check` | 20/20 trên 4/4 PoC | giữ 20/20 |
+| Truy vấn `grounded` | chưa đo | ≥ 80% truy vấn lõi |
+| Token/kế hoạch (`--no-peak`) | 14–17k | ≤ 20k; giảm ≥ 40% khi có manifest |
+| Thời gian ra kế hoạch | 50–70s | ≤ 5 phút |
+| Kết quả thiếu người duyệt bị chặn | 100% | 100% |
+| Hunt có kết luận cuối do người ghi | chưa đo | 100% |
+
+## 9. Sổ rủi ro
+
+| Rủi ro | Mức | Xử lý |
+|---|---|---|
+| Không có Splunk để thử | Cao | container, hoặc hợp đồng với đội có Splunk từ Pha 1 |
+| Lõi quá hẹp, recall thấp | Cao | đo ở Pha 1; nới bằng biến thể tất định, không nới bằng LLM |
+| Hợp nhất hai dòng mã thất bại | Trung bình | cổng từng tệp, không merge cây thư mục |
+| Prompt injection làm hỏng kế hoạch | Trung bình | giữ nguyên tắc không thực thi đầu ra |
+| Cổng duyệt chỉ là hình thức | Cao | chấm mù bởi 2 chuyên gia; đo ở Pha 6 |
+| Chi phí LLM khi thêm M-LTH | Trung bình | trần token cứng, cache, lọc ứng viên trước |
+
+## 10. Nhật ký quyết định và câu hỏi mở
+
+Đã chốt: không chạy PoC / không kết nối SIEM; lõi tất định, LLM chỉ gợi ý; PEAK Assistant là tham khảo có nhãn; ba bảo đảm là điều kiện không thương lượng.
+
+Câu hỏi mở:
+
+1. `huy` hay `tune` là dòng chính? (khuyến nghị `huy` + cổng adapter)
+2. M-LTH dùng LLM từ xa có được thấy dòng log đã che, hay buộc model cục bộ?
+3. Ngưỡng recall tối thiểu để một săn được coi là "đủ tốt"?
+4. Có cần ký số kết quả khi đội Execute là bên thứ ba?
+5. Thời hạn lưu `backlog/` và dữ liệu kết quả?
+
+## 11. Ảnh cần chụp cho bản in
+
+| Mã | Nội dung | Lấy từ |
+|---|---|---|
+| H1 | Đầu `plan.md` thật (digest, giả thuyết, việc cho người) | `results/prepare-multi-poc-v04/log4shell/plan.md` |
+| H2 | Một bước cổng người trong RUNBOOK | `.../log4shell/RUNBOOK.md` |
+| H3 | Dòng kết quả `check` 20/20 | `.../log4shell/check.txt` |
+| H4 | Khối S3 trong `core.py` (truy vấn tiến trình cha + `manual_todo`) | `src/hunting/plan/core.py` |
+| H5 | Trace một lời gọi LLM (cached + không cached) | `artifacts/traces/llm.jsonl` |
+| H6 | Một lượt harness thật (2 tool rồi final) | `artifacts/traces/harness-demo.jsonl` |
+
+Ảnh chụp: cắt thanh công cụ, che đường dẫn tuyệt đối và tên máy thật. Sơ đồ nên dùng mermaid ở trên để tự render.

@@ -22,7 +22,7 @@ do PEAK `able_table` viết) và `peak_hunt_plan.md` (kế hoạch do PEAK plann
   host này **không ghi** nguồn tương ứng (authentication 20.657 dòng trong cửa sổ nhưng 0 dòng của host này; web 566 dòng đều của `splunk-02`;
   process 129.775 dòng nhưng 0 của host này). Báo cáo hiển thị phạm vi đó và hệ thống đã chạy lại từng PoC **không lọc host**
   (`unscoped_probe/` trong lần chạy gốc): vẫn 0 bản ghi ở mọi host. Vì vậy `CLOSE_WITH_CAVEAT` (MEDIUM) ở đây nghĩa là "dữ liệu hiện có không chứa
-  dấu hiệu này ở đâu cả", chứ không phải "sạch": theo `docs/EVAL-GROUND-TRUTH.md` bộ dữ liệu chưa có 4625, PowerShell mã hoá thật hay beacon
+  dấu hiệu này ở đâu cả", chứ không phải "sạch": theo `docs/BAO-CAO-TONG-HOP.md` (mục 4.6 và 5) bộ dữ liệu chưa có 4625, PowerShell mã hoá thật hay beacon
   `networkfilter`, và báo cáo liệt kê loại sự kiện thực có của từng nguồn (vd. chỉ `authentication/4624`).
 
 ## Lưu ý trung thực

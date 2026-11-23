@@ -1,9 +1,11 @@
 # Repository Working Rules (v7)
 
-Read `context.md` first, then `docs/ARCHITECTURE.md`. The v6 engine (ClaimGraph / CapabilityGraph) was
+Read `context.md` first, then `docs/LUONG-HOAT-DONG.md` (flows + where each piece lives) and
+`docs/BAO-CAO-TONG-HOP.md` (status, evidence, roadmap). The v6 engine (ClaimGraph / CapabilityGraph) was
 removed; code and documents are in git history (`git checkout v6-engine-final`, commit `9d49fe1`).
-The current direction is Prepare-only from public PoCs (`main.py plan | verify | schema`): see `docs/PREPARE-WORKFLOW.md`.
+The current direction is Prepare-only from public PoCs (`main.py plan | verify | schema`).
 The PoC -> Execute -> Act pipeline below is kept as a local lab harness on public BOTS v1 data.
+Only three files live in `docs/` outside `docs/thesis/`: the report, the usage guide and the flow map.
 
 ---
 
@@ -20,7 +22,8 @@ The PoC -> Execute -> Act pipeline below is kept as a local lab harness on publi
 
 ## Documentation Integrity
 
-- Any change to the disposition rules in `recommend.py` must update `docs/ARCHITECTURE.md` and `tests/unit/test_pipeline.py`.
+- Any change to the disposition rules in `recommend.py` must update `docs/BAO-CAO-TONG-HOP.md` and `tests/unit/test_pipeline.py`.
+- Keep `docs/` to three files (report, usage, flow map); fold new material into them instead of adding pages.
 - `artifacts/` is run output (git-ignored). Verified sample results are copied to `results/`.
 - Never commit `.env` or secrets. `llm.py` writes only `${ENV}` placeholders into PEAK's `model_config.json`.
 

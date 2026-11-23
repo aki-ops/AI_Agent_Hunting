@@ -1,0 +1,170 @@
+# Luồng hoạt động và vị trí mã nguồn — AI_Agent_Hunting
+
+Mọi đường dẫn tính từ thư mục gốc kho. Định dạng `tệp::hàm`.
+
+## 1. Hai luồng trong kho
+
+| Luồng | Điểm vào | Dùng khi |
+|---|---|---|
+| **A. Prepare-only** (hướng chính) | `main.py plan \| bind \| verify \| check \| schema` | Từ CVE/PoC công khai ra kế hoạch săn, giao cho đội khác chạy |
+| **B. Lab trên BOTS v1** (nhánh phụ) | `main.py --poc …` | Thử cục bộ trên SQLite công khai: PoC → Execute → khuyến nghị |
+| **C. Harness nền** | API `hunting.harness` | Cho model tự dẫn dắt qua tool (nền của M-LTH) |
+
+**Hình 1. Luồng A.**
+
+```mermaid
+flowchart TD
+    A["main.py"] --> B["cli.main → plan_cli.main"]
+    B --> C["intel.gather: NVD + GitHub, có cache"]
+    C --> D["intel.extract: trích dấu vết (mã)"]
+    D --> E["plan.build._suggest: LLM, sửa ≤3 lượt"]
+    D --> F["plan.core.build_core: S1/S2/S3 (mã)"]
+    E --> G["plan.safety.check_spl (mọi truy vấn)"]
+    F --> G
+    G --> H["plan.runbook + plan.digest.stamp"]
+    H --> I["plan.files.write_plan → plan.json/plan.md/RUNBOOK.md"]
+```
+
+## 2. Luồng A — từng bước và vị trí mã
+
+| # | Bước | Mã |
+|---|---|---|
+| 1 | Chọn nhánh lệnh | `main.py` → `src/hunting/cli.py::main` → `src/hunting/plan_cli.py::main`, `_plan`/`_bind`/`_verify`/`_check` |
+| 2 | Bật bộ đếm token, đọc `.env` | `plan_cli.py::_plan` → `src/hunting/llm.py::load_dotenv`, `METER.begin` |
+| 3 | Thu tình báo công khai | `src/hunting/intel/gather.py::gather` → `src/hunting/intel/sources.py` (`nvd_lookup`, `github_search`, `github_repo`, `repo_material`, `find_cves`) |
+| 4 | HTTP an toàn, cache đĩa | `src/hunting/intel/http.py::Fetcher` (allow-list 3 host, kiểm lại từng redirect) |
+| 5 | Trích dấu vết tất định | `src/hunting/intel/extract.py::extract_indicators` (regex theo *loại*), `grounded` |
+| 6 | Gói văn bản cho LLM | `src/hunting/intel/gather.py::digest` (hàng rào `<<< >>>`, nhãn UNTRUSTED) |
+| 7 | (tuỳ chọn) PEAK Assistant | `src/hunting/prepare.py::run_peak_texts` → `peak_assistant.able_assistant.able_table`, `planning_assistant.plan_hunt`; chặn vòng bằng `prepare.py::_cap_planner_turns` |
+| 8 | Dựng lõi tất định | `src/hunting/plan/build.py::build_plan` → `src/hunting/plan/core.py::build_core`, `core_applicability`, `parent_family` |
+| 9 | Gợi ý LLM + vòng sửa | `src/hunting/plan/build.py::_suggest` (JSON, `attempts=3`), lọc bằng `plan/safety.py::check_spl` và `parent_process_problem` |
+| 10 | Kiểm ngôn ngữ văn bản | `src/hunting/plan/language.py::foreign_words`, `vocabulary` |
+| 11 | Sinh runbook | `src/hunting/plan/runbook.py::build_runbook` |
+| 12 | Tính digest | `src/hunting/plan/digest.py::core_digest`, `plan_digest`, `stamp` |
+| 13 | Ghi tệp bàn giao | `src/hunting/plan/files.py::write_plan`, `write_schemas`; `src/hunting/plan/render.py::render_plan_md` |
+| 14 | In tóm tắt | `plan_cli.py::_plan` (digest, số truy vấn, token) |
+
+### 2.1. `bind` — gắn chỉ mục thật
+
+| Việc | Mã |
+|---|---|
+| Tính cửa sổ tuyệt đối | `src/hunting/plan/render.py::time_bounds`, `resolve_window` |
+| Thay placeholder, từ chối cả lô nếu lỗi | `render.py::bind`, `bind_plan` (`BindError`) |
+| Kiểm lần hai sau khi gắn | `render.py::bind_plan` → `plan/safety.py::lint_bound`, `index_name_problem` |
+| Ghi `queries.bound.spl` | `render.py::render_bound` |
+
+### 2.2. `verify` — quyết định bước tiếp (không LLM)
+
+| Việc | Mã |
+|---|---|
+| Kiểm chữ ký + giao thức | `src/hunting/plan/verify.py::verify` (đầu hàm: `REJECT_RESULTS`) |
+| Trạng thái từng giai đoạn, độ phủ | `verify.py::_query_state`, vòng `for stage in plan.stages` |
+| Lấy lead để pivot | `verify.py::extract_leads` (giá trị qua `safety.spl_literal`) |
+| Dựng vòng sau | `verify.py::_pivot_stages`, `stamp`, `build_runbook` |
+| Xuất văn bản | `verify.py::render_verification_md` |
+
+### 2.3. `check` — 20 quy tắc quy trình
+
+`src/hunting/plan/conformance.py::check_plan` (P1–P14) và `fuzz_verify` (V1–V6, 300 bộ ngẫu nhiên). Bảng quy tắc ở `conformance.py::STANDARD`.
+
+## 3. Luồng B — lab trên BOTS v1
+
+| # | Bước | Mã |
+|---|---|---|
+| 1 | Đọc PoC JSON | `src/hunting/poc/library.py`, `src/hunting/poc/models.py` (`PoC`, `TestStep`) |
+| 2 | (tuỳ chọn) PEAK Prepare | `src/hunting/prepare.py::run_prepare` (có cache, `attempts`, hạ về offline khi lỗi) |
+| 3 | Thực thi tất định | `src/hunting/pipeline.py::run_poc` → `src/hunting/poc/agent.py::PocAgent.run` |
+| 4 | Truy cập telemetry | `src/hunting/adapters/cdb_adapter.py::CdbAdapter` (SQLite); `describe_data` cho độ phủ |
+| 5 | Judge (tuỳ chọn) | `src/hunting/poc/judge.py::judge_run`, `combine_judgments` (đa số phiếu, fail-closed) |
+| 6 | Luật khuyến nghị | `src/hunting/recommend.py::summarize_evidence`, `decide`; `advise` (LLM, không đổi disposition) |
+| 7 | Act | `src/hunting/act/act.py::commit_act` → `validate_spl`, `append_backlog`, `export_stakeholder` |
+| 8 | Báo cáo | `src/hunting/report.py::render_recommendation`, `render_summary` |
+
+## 4. Luồng C — harness nền
+
+| Việc | Mã |
+|---|---|
+| Đăng ký tool, in spec cho prompt | `src/hunting/harness/loop.py::Tool`, `ToolRegistry.spec` |
+| Vòng lặp có chặn | `harness/loop.py::Harness.run` |
+| Ghép prompt từ transcript | `harness/loop.py::Harness._prompt` |
+| Kiểm một bước JSON | `harness/loop.py::Harness._parse` (tên tool, đủ/thừa arg, `final`) |
+| Chạy tool, biến lỗi thành quan sát | `harness/loop.py::Harness._run_tool` |
+| Trace tool/step/final | `harness/loop.py::Harness._trace` |
+
+Kết quả: `HarnessResult` (answer, stopped, steps) — `to_dict()` để ghi ra tệp.
+
+## 5. Tầng LLM dùng chung
+
+| Việc | Mã |
+|---|---|
+| Đọc `.env`, chuẩn hoá endpoint | `src/hunting/llm.py::LlmSettings.from_env` |
+| Sinh `model_config.json` cho PEAK (chỉ `${ENV}`) | `llm.py::configure_peak`, `LlmSettings.model_config` |
+| Gọi đồng bộ cho phần còn lại | `llm.py::PeakLlm.__call__` |
+| Thứ tự chịu lỗi | `PeakLlm.__call__` → `retry_async` → `rotate_key` → `switch_model` |
+| Cache completion | `llm.py::PeakLlm._cache_key`, `_cache_read`, `_cache_write` |
+| Trace mỗi lời gọi | `llm.py::PeakLlm._trace` |
+| Đếm token mọi lời gọi (kể cả PEAK) | `llm.py::UsageMeter`, `install_usage_meter` |
+| Dựng đối tượng dùng chung | `llm.py::build_llm` |
+
+## 6. Kiểm soát an toàn nằm ở đâu
+
+| Luật | Nơi thực thi |
+|---|---|
+| Chỉ lệnh đọc, một index, có literal chọn lọc, không lệnh ngốn RAM | `src/hunting/plan/safety.py::check_spl`, `ALLOWED_COMMANDS` |
+| Endpoint phải lọc tiến trình cha | `safety.py::parent_process_problem`, `PARENT_HINT` |
+| Index thật, cửa sổ tuyệt đối ≤ 90 ngày, `head N` | `safety.py::lint_bound`, `index_name_problem`; `plan/render.py::resolve_window` |
+| Giá trị từ log nhúng vào pivot | `safety.py::spl_literal` |
+| Độ phủ nguồn | `safety.py::coverage_probe`; đọc ở `plan/verify.py` |
+| Đầu ra LLM không được thực thi | `plan/build.py::_suggest` → `check_spl`; `harness` chỉ gọi tool do người đăng ký |
+
+## 7. Bản đồ thư mục
+
+| Thư mục / tệp | Vai trò |
+|---|---|
+| `main.py` | điểm vào; đẩy `plan/bind/verify/check/schema` sang `plan_cli`, còn lại sang `cli` |
+| `src/hunting/cli.py` | CLI pipeline lab + chuyển nhánh; bật UTF-8 cho console |
+| `src/hunting/plan_cli.py` | CLI Prepare-only (`_plan`, `_bind`, `_verify`, `_check`) |
+| `src/hunting/intel/` | `http.py` (tải an toàn), `sources.py` (NVD/GitHub), `extract.py` (dấu vết), `gather.py` (thu + digest), `models.py` |
+| `src/hunting/plan/` | `core.py` (lõi), `build.py` (ghép + LLM), `safety.py` (kiểm SPL), `verify.py` (quyết định), `runbook.py`, `conformance.py`, `digest.py`, `render.py` (bind), `files.py` (ghi), `language.py`, `schema.py` (hợp đồng), `catalog.py` (nguồn/placeholder), `catalog*.py` |
+| `src/hunting/harness/` | `loop.py` (Tool, ToolRegistry, Harness) |
+| `src/hunting/llm.py` | tầng LLM dùng chung + cache + trace + đếm token |
+| `src/hunting/prepare.py` | cầu nối PEAK Assistant, cache Prepare, chặn vòng planner |
+| `src/hunting/peak.py` | cổng quy trình PEAK cũ (Prepare/Refine/IR) cho pipeline lab |
+| `src/hunting/poc/` | `models.py`, `library.py`, `agent.py` (thực thi), `judge.py` (LLM phân loại) |
+| `src/hunting/adapters/` | `cdb_adapter.py` (SQLite), `allowlist.py`, `controls.py` |
+| `src/hunting/recommend.py`, `report.py`, `pipeline.py` | luật khuyến nghị, báo cáo, điều phối lab |
+| `src/hunting/act/` | draft SPL, kiểm tĩnh/live, backlog, stakeholder |
+| `src/hunting/console.py` | chuyển stdout/stderr sang UTF-8 |
+| `configs/families.yaml` | họ sản phẩm → tiến trình cha (site tự sửa) |
+| `pocs/` | PoC mẫu BOTS v1 |
+| `scripts/` | nạp dữ liệu BOTS v1, eval FP |
+| `results/` | kết quả đã kiểm chứng, đưa vào báo cáo |
+| `artifacts/` | đầu ra chạy (git-ignored): `plans/`, `runs/`, `.cache/intel`, `.cache/llm`, `traces/` |
+| `data/` | SQLite lớn (git-ignored) |
+| `tests/unit/` | 247 test; xem bảng nhóm test trong `HUONG-DAN-SU-DUNG.md` |
+| `docs/thesis/` | luận văn (chương md + script dựng docx/pdf) |
+
+## 8. Muốn sửa X thì vào đâu
+
+| Muốn đổi | Vào |
+|---|---|
+| Thêm họ sản phẩm / sửa tên tiến trình cha | `configs/families.yaml` |
+| Nới/thắt danh sách lệnh SPL được phép | `plan/safety.py::ALLOWED_COMMANDS`, `MIN_LITERAL` |
+| Đổi điểm dừng mặc định của giai đoạn | `plan/core.py::default_stops` |
+| Đổi cách chọn dấu vết (bỏ nhiễu) | `plan/core.py::_values`, `GENERIC_PATHS`, `SYSTEM_FILES`, `PAYLOAD_PATH` |
+| Đổi phân loại tệp web/endpoint | `plan/core.py::WEB_EXEC`, `DROPPED_FILES`; regex trích ở `intel/extract.py::_FILE` |
+| Đổi prompt/giới hạn gợi ý | `plan/build.py::PLANNER_SYSTEM`, `PLANNER_PROMPT`, `MAX_SUGGESTED_STAGES/QUERIES` |
+| Đổi thứ tự ưu tiên quyết định | `plan/verify.py::verify` |
+| Thêm quy tắc quy trình | `plan/conformance.py::STANDARD` + hàm kiểm tương ứng |
+| Đổi bước runbook / câu hỏi cổng người | `plan/runbook.py::build_runbook`, `_GATE_QUESTION` |
+| Đổi hợp đồng dữ liệu | `plan/schema.py` (nhớ `main.py schema`) |
+| Đổi hợp đồng harness với model | `harness/loop.py::SYSTEM`, `Harness._parse` |
+| Đổi cách chịu lỗi LLM | `llm.py::RETRY_DELAYS`, `_KEY_ERROR_MARKERS`, `PeakLlm.rotate_key/switch_model` |
+| Đổi định dạng trace | `llm.py::PeakLlm._trace`, `harness/loop.py::Harness._trace` |
+| Đổi luật khuyến nghị (lab) | `recommend.py::decide`, `_options` |
+| Đổi ngưỡng judge | `poc/judge.py::JUDGE_PROMPT`, `combine_judgments` |
+
+## 9. Ghi chú lịch sử
+
+- Engine v6 (ClaimGraph → CapabilityGraph → EvidenceGraph, ~36k dòng) đã gỡ; xem `git checkout v6-engine-final` (commit `9d49fe1`).
+- Adapter Splunk live không có trên nhánh này (còn ở commit `4dace56` và nhánh `tune`); nhánh này dùng CDB/SQLite cho lab.
