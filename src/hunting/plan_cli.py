@@ -234,6 +234,9 @@ def _verify(args: argparse.Namespace) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    from hunting.console import force_utf8_console
+
+    force_utf8_console()  # idempotent: also covers callers that reach this module directly
     args = _parser().parse_args(argv)
     if args.cmd == "plan":
         return _plan(args)

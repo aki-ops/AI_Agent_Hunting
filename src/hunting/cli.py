@@ -64,6 +64,9 @@ def _adapter(args: argparse.Namespace):
 
 
 def main(argv: list[str] | None = None) -> int:
+    from hunting.console import force_utf8_console
+
+    force_utf8_console()  # Windows consoles default to cp1252 and cannot print Vietnamese notes
     raw = list(sys.argv[1:] if argv is None else argv)
     if raw and raw[0] in ("plan", "bind", "verify", "check", "schema"):  # Prepare-only workflow for public PoCs
         from hunting.plan_cli import main as plan_main
