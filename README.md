@@ -144,6 +144,21 @@ Vận hành LLM (đều tuỳ chọn):
 | `LLM_CACHE_DIR`, `LLM_CACHE` | cache completion theo (provider, model, temperature, max_tokens, prompt, system). Chạy lại cùng đầu vào là **0 token** và cho **cùng `plan_digest`**; `LLM_CACHE=0` để tắt |
 | `LLM_TRACE_FILE`, `LLM_TRACE` | một dòng JSON mỗi lời gọi: độ trễ, token, số lần thử, key nào, cached, lỗi. `LLM_TRACE=0` để tắt; mặc định `artifacts/traces/llm.jsonl` |
 
+Harness nền (dùng cho M-LTH và mọi tool sau này):
+
+```python
+from hunting.harness import Harness, Tool
+from hunting.llm import build_llm
+
+harness = Harness(build_llm(".env"), [
+    Tool("now", "Current UTC time.", {}, lambda args: "2026-11-23T00:00:00Z"),
+], max_steps=4, trace_file="artifacts/traces/harness.jsonl")
+result = harness.run("What time is it? Use the tool, then answer in one sentence.")
+print(result.answer, result.stopped)
+```
+
+Hợp đồng: model trả đúng một object `{"thought", "tool", "args"}` hoặc `{"thought", "final"}`; sai thì được gửi lại (≤ `attempts`); tool lỗi thành một `observation` `ERROR: ...`, không làm dừng vòng; trùng tool+args liên tiếp thì không chạy lại.
+
 Báo cáo ghi model thực sự trả lời (khác `auto`), token của mọi agent (kể cả PEAK), số lần chuyển model dự phòng và trạng thái cache.
 
 Kết quả nằm ở `artifacts/runs/<thời gian>/`: `summary.md`, và mỗi PoC có `recommendation.md`,
@@ -171,4 +186,5 @@ ruff check .
 | `docs/ARCHITECTURE.md`, `docs/BAO-CAO-PEAK-ASSISTANT.md` | kiến trúc, luật khuyến nghị, giới hạn; báo cáo thay đổi và kết quả |
 | `src/hunting/intel/`, `src/hunting/plan/`, `plan_cli.py` | hướng Prepare-only: tình báo công khai → `HuntPlan` → `verify` (xem mục đầu và `docs/PREPARE-WORKFLOW.md`) |
 | `configs/families.yaml` | họ sản phẩm → tiến trình cha, để một site tự sửa/tự thêm mà không đọc mã (tuỳ chọn; thiếu tệp vẫn chạy) |
+| `src/hunting/harness/` | **harness nền**: vòng lặp có chặn `LLM → JSON một bước → tool → quan sát → tiếp`, sửa lời gọi hỏng, chặn gọi trùng, transcript + trace. Không chứa tool nghiệp vụ nào — người dùng tự truyền `Tool` vào |
 | (lịch sử git) | engine v6 (ClaimGraph) và tài liệu cũ nằm trong lịch sử git: `git checkout v6-engine-final` (commit `9d49fe1`, có trong lịch sử nhánh `huy`) |
