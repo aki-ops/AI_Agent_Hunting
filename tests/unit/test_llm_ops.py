@@ -34,8 +34,11 @@ def _settings(**over) -> LlmSettings:
 
 
 @pytest.fixture(autouse=True)
-def _fresh_meter():
+def _fresh_meter(monkeypatch):
     METER.begin(None)
+    # These tests assert on the call path, so they must not be answered from the on-disk completion cache.
+    monkeypatch.setenv("LLM_CACHE", "0")
+    monkeypatch.setenv("LLM_TRACE", "0")
     yield
     METER.begin(None)
 

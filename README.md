@@ -141,6 +141,8 @@ Vận hành LLM (đều tuỳ chọn):
 | `LLM_MODEL_FALLBACKS`, `LLM_TEMPERATURE`, `LLM_MIN_INTERVAL` | model dự phòng, temperature cho judge/advisor (mặc định 0), giãn cách giữa các lời gọi |
 | `LLM_API_KEYS` | danh sách khoá dự phòng (phẩy hoặc khoảng trắng). Chỉ xoay khi khoá hiện tại lỗi 401/403/429 hoặc hạn mức, và luôn thử hết khoá **trước** khi đổi model |
 | `PEAK_MAX_TURNS`, `--peak-timeout` | chặn số message của vòng planner/critic (mặc định 14, đếm cả 6 message khởi tạo) và số giây mỗi bước PEAK (mặc định 420); vòng của PEAK chỉ dừng khi critic viết một chuỗi đánh dấu nên rất dễ chạy mãi |
+| `LLM_CACHE_DIR`, `LLM_CACHE` | cache completion theo (provider, model, temperature, max_tokens, prompt, system). Chạy lại cùng đầu vào là **0 token** và cho **cùng `plan_digest`**; `LLM_CACHE=0` để tắt |
+| `LLM_TRACE_FILE`, `LLM_TRACE` | một dòng JSON mỗi lời gọi: độ trễ, token, số lần thử, key nào, cached, lỗi. `LLM_TRACE=0` để tắt; mặc định `artifacts/traces/llm.jsonl` |
 
 Báo cáo ghi model thực sự trả lời (khác `auto`), token của mọi agent (kể cả PEAK), số lần chuyển model dự phòng và trạng thái cache.
 

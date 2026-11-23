@@ -18,13 +18,15 @@ Operational hardening on top of that (all optional, all off the evidence path):
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
 import re
 import time
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Callable
+from types import SimpleNamespace
+from typing import Any, Callable
 from urllib.parse import urlparse
 
 _ENV_KEYS = (
@@ -56,6 +58,14 @@ def load_dotenv(path: str | Path = ".env") -> dict[str, str]:
         key, value = line.split("=", 1)
         env[key.strip()] = value.strip().strip("'\"")
     return env
+
+
+def _env_flag(name: str, default: bool = True) -> bool:
+    """``LLM_CACHE=0`` / ``LLM_TRACE=off`` and similar switches. Unset -> the default."""
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() not in ("0", "false", "no", "off", "none", "")
 
 
 def _parse_temperature(raw: str) -> float | None:
@@ -343,6 +353,7 @@ class PeakLlm:
         self.calls = 0
         self.prompt_tokens = 0
         self.completion_tokens = 0
+        self.cache_hits = 0
         self.model_switches: list[str] = []
         self.key_switches: list[str] = []
         self._fallbacks = list(settings.fallbacks)
@@ -350,6 +361,67 @@ class PeakLlm:
         self._key_index = 0
         self._temperature_ok = settings.temperature is not None
         self._last_call = 0.0
+        self.cache_dir = Path(os.environ.get("LLM_CACHE_DIR") or "artifacts/.cache/llm") if _env_flag("LLM_CACHE") else None
+        self.trace_file = Path(os.environ.get("LLM_TRACE_FILE") or "artifacts/traces/llm.jsonl") if _env_flag("LLM_TRACE") else None
+
+    # -- completion cache: the same request must not be paid for twice -----------------------
+    def _cache_key(self, prompt: str, system: str | None, max_tokens: int) -> str:
+        """Keyed on everything that can change an answer: provider, model, temperature and the exact messages."""
+        payload = json.dumps(
+            {
+                "base_url": self.settings.base_url,
+                "model": self.settings.model,
+                "temperature": self.settings.temperature,
+                "max_tokens": max_tokens,
+                "prompt": prompt,
+                "system": system or "",
+            },
+            ensure_ascii=False,
+            sort_keys=True,
+        )
+        return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+    def _cache_read(self, key: str) -> dict[str, Any] | None:
+        if self.cache_dir is None:
+            return None
+        try:
+            blob = json.loads((self.cache_dir / f"{key}.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        return blob if isinstance(blob, dict) and isinstance(blob.get("text"), str) else None
+
+    def _cache_write(self, key: str, text: str, prompt_tokens: int, completion_tokens: int) -> None:
+        if self.cache_dir is None:
+            return
+        try:
+            self.cache_dir.mkdir(parents=True, exist_ok=True)
+            (self.cache_dir / f"{key}.json").write_text(json.dumps({
+                "t": time.time(), "model": self.settings.model, "text": text,
+                "prompt_tokens": prompt_tokens, "completion_tokens": completion_tokens,
+            }, ensure_ascii=False), encoding="utf-8")
+        except OSError:
+            pass
+
+    def _record(self, prompt_tokens: int, completion_tokens: int) -> None:
+        self.calls += 1
+        self.prompt_tokens += prompt_tokens
+        self.completion_tokens += completion_tokens
+        METER.observe(SimpleNamespace(
+            model=self.settings.model,
+            usage=SimpleNamespace(prompt_tokens=prompt_tokens, completion_tokens=completion_tokens),
+        ))
+
+    # -- trace: one line per call, so "why was that slow / expensive" is answered from data -----------
+    def _trace(self, **fields: Any) -> None:
+        if self.trace_file is None:
+            return
+        record = {"ts": round(time.time(), 3), "agent": self.agent_name, **fields}
+        try:
+            self.trace_file.parent.mkdir(parents=True, exist_ok=True)
+            with self.trace_file.open("a", encoding="utf-8") as handle:
+                handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+        except OSError:
+            pass
 
     # -- key rotation ----------------------------------------------------------------------
     def rotate_key(self, error: BaseException | None = None) -> bool:
@@ -420,13 +492,31 @@ class PeakLlm:
     def __call__(self, prompt: str, max_tokens: int = 0, system: str | None = None) -> str:
         outbound = self.redactor.mask(prompt) if self.redactor else prompt
         outbound_system = self.redactor.mask(system) if (self.redactor and system) else system
+        started = time.monotonic()
+        key = self._cache_key(outbound, outbound_system, max_tokens)
+        cached = self._cache_read(key)
+        if cached is not None:
+            METER.check()  # a hit is still charged: repeating a prompt must not dodge the budget
+            pt, ct = int(cached.get("prompt_tokens", 0) or 0), int(cached.get("completion_tokens", 0) or 0)
+            self._record(pt, ct)
+            self.cache_hits += 1
+            self._trace(ok=True, cached=True, model=cached.get("model") or self.settings.model, key_index=self._key_index,
+                        latency_ms=round((time.monotonic() - started) * 1000, 1), prompt_tokens=pt, completion_tokens=ct,
+                        attempts=0, prompt_sha=key[:12], max_tokens=max_tokens)
+            text = cached["text"]
+            return self.redactor.unmask(text) if self.redactor else text
+
+        attempts = 0
 
         async def _once():
+            nonlocal attempts
+            attempts += 1
             return await asyncio.wait_for(self._ask(outbound, outbound_system), timeout=self.settings.timeout)
 
         while True:
             self._throttle()
             try:
+                before = (self.prompt_tokens, self.completion_tokens)
                 text = run_async(retry_async(_once, label="LLM call"))
                 break
             except TokenBudgetExceeded:
@@ -436,7 +526,15 @@ class PeakLlm:
                     continue
                 if self.switch_model(exc):
                     continue
+                self._trace(ok=False, cached=False, model=self.settings.model, key_index=self._key_index,
+                            latency_ms=round((time.monotonic() - started) * 1000, 1), attempts=attempts,
+                            prompt_sha=key[:12], max_tokens=max_tokens, error=f"{type(exc).__name__}: {str(exc)[:200]}")
                 raise
+        pt, ct = self.prompt_tokens - before[0], self.completion_tokens - before[1]
+        self._cache_write(key, text, pt, ct)
+        self._trace(ok=True, cached=False, model=self.settings.model, key_index=self._key_index,
+                    latency_ms=round((time.monotonic() - started) * 1000, 1), prompt_tokens=pt, completion_tokens=ct,
+                    attempts=attempts, prompt_sha=key[:12], max_tokens=max_tokens)
         return self.redactor.unmask(text) if self.redactor else text
 
     @property
