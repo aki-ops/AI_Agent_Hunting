@@ -166,7 +166,11 @@ gợi ý của LLM chỉ được tính khi liệt kê trong `accepted_llm_stage
 ## 6. Giới hạn đã biết
 
 - **Phần lõi tất định thận trọng và hẹp**: chỉ tìm đúng chuỗi có trong PoC/CVE, không suy luận biến thể; không dựng truy vấn tiến trình khi chưa suy ra được
-  tiến trình cha từ tên sản phẩm (ghi vào "Việc con người phải tự làm"). Độc lập model nghĩa là *cùng kế hoạch lõi*, không phải *cùng chất lượng gợi ý*:
+  tiến trình cha từ tên sản phẩm (ghi vào "Việc con người phải tự làm").
+- **Ba chỗ "ra ngoài danh sách" được xử lý khác nhau, cố ý**: tệp có đuôi lạ vẫn được tìm và ghi chú (không bỏ im); mỗi họ tiến trình sinh thêm một truy vấn
+  "mọi tiến trình con" (bắt tên tuỳ biến, đổi lại là nhiễu hơn, đã ghi trong "hoạt động hợp lệ có thể khớp"); họ sản phẩm thêm được trong
+  `configs/families.yaml` và được đối chiếu với CPE của NVD trước văn xuôi. Giai đoạn chưa suy ra được họ tiến trình vẫn không đoán, chỉ ghi việc cho người.
+  Thay đổi ba điểm này làm `core_digest` thay đổi (hình dạng lõi đổi), không phải do model. Độc lập model nghĩa là *cùng kế hoạch lõi*, không phải *cùng chất lượng gợi ý*:
   gợi ý LLM vẫn tốt/xấu tuỳ model, nhưng không ảnh hưởng quyết định.
 - **Chất lượng gợi ý của LLM phụ thuộc vào model.** Mô hình miễn phí dùng để thử (Nemotron) đôi khi chọn nguồn dữ liệu chưa tối ưu hoặc lẫn
   từ nước ngoài trong chữ tiếng Việt (mã loại ký tự CJK/Cyrillic/Ả Rập và yêu cầu viết lại từ Latin ngoại ngữ, xem mục 5, ý 8). Bộ kiểm tra chỉ bảo đảm *an toàn và hình thức*,

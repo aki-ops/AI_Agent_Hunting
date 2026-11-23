@@ -22,7 +22,12 @@ _OAST = re.compile(
     r"burpcollaborator\.net|requestbin\.\w+|webhook\.site|pipedream\.net|canarytokens\.\w+)\b"
 )
 _SCHEME = re.compile(r"(?i)\b(?:ldaps?|rmi|iiop|dns|jndi)://[^\s'\"<>`)]{2,80}")
-_FILE = re.compile(r"(?i)\b[\w\-]{2,40}\.(?:jsp|jspx|php|aspx|ashx|war|jar|dll|exe|ps1|sh|class)\b")
+# Extensions a PoC writes. Kept wide on purpose: a webshell named .phar or .cfm was invisible to the planner
+# because the extractor never produced the file name. Classification (web vs dropped-on-host) happens in plan/core.
+_FILE = re.compile(
+    r"(?i)\b[\w\-]{2,40}\.(?:jsp|jspx|jspf|php\d?|phtml|phar|asp|asa|aspx|ashx|cgi|cfm|cfc|shtml|shtm|"
+    r"war|jar|class|dll|exe|ps1|sh|py|pl|rb|bat)\b"
+)
 _COMMANDS = (
     "powershell -enc", "-encodedcommand", "frombase64string", "invoke-expression", "iex(", "cmd.exe /c", "cmd /c",
     "/bin/sh -c", "/bin/bash -c", "bash -i", "/dev/tcp/", "nc -e", "mkfifo", "python -c", "perl -e", "certutil -urlcache",

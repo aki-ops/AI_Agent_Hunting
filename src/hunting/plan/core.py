@@ -11,11 +11,14 @@ and every search passes the same static checker as an LLM-written one.
 """
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass, field
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
-from hunting.intel import IntelBundle, grounded
+import yaml
+
+from hunting.intel import CveInfo, IntelBundle, grounded
 from hunting.plan.safety import check_spl, parent_process_problem
 from hunting.plan.schema import Applicability, Observable, Query, Stage, StopCondition
 
@@ -37,9 +40,17 @@ SYSTEM_FILES = frozenset({
     "calc.exe", "conhost.exe", "wscript.exe", "cscript.exe", "mshta.exe", "lsass.exe", "services.exe", "csrss.exe", "winlogon.exe",
     "java.exe", "javaw.exe", "python.exe", "w3wp.exe", "curl.exe", "bash", "sh", "java", "python", "python3", "curl", "wget",
 })
-WEB_EXEC = {"jsp", "jspx", "php", "php5", "phtml", "asp", "aspx", "ashx", "cgi"}
-DROPPED_FILES = WEB_EXEC | {"war", "jar", "sh", "exe", "dll", "ps1", "bat"}
+# Extensions a PoC can write that a web server will execute, and everything else a PoC drops on a host.
+# An extension outside both is NOT discarded: it still gets a file search, with a note (see build_core).
+WEB_EXEC = {
+    "jsp", "jspx", "jspf", "php", "php3", "php4", "php5", "php7", "phtml", "phar", "asp", "asa", "aspx", "ashx",
+    "cgi", "cfm", "cfc", "shtml", "shtm",
+}
+DROPPED_FILES = WEB_EXEC | {"war", "jar", "class", "sh", "exe", "dll", "ps1", "bat", "py", "pl", "rb"}
 DEFAULT_CHILDREN = ("sh", "bash", "dash", "zsh", "cmd.exe", "powershell.exe", "pwsh.exe", "whoami", "curl", "wget", "nc", "ncat")
+# A well-behaved server's own forked children (httpd forks httpd, php-fpm forks its pool) would drown the
+# "any child of the service" search, so those names are excluded from it.
+FAMILIES_FILE = "configs/families.yaml"  # optional; HUNTING_FAMILIES overrides
 
 # product keyword -> label, parent process names that serve it. First matching rule wins.
 FAMILIES: tuple[tuple[str, tuple[str, ...], tuple[str, ...]], ...] = (
@@ -53,6 +64,50 @@ FAMILIES: tuple[tuple[str, tuple[str, ...], tuple[str, ...]], ...] = (
     ("ứng dụng Python", ("django", "flask", "gunicorn", "fastapi"), ("python", "python3", "gunicorn", "uwsgi")),
     ("máy chủ web", ("nginx", "httpd", "lighttpd", "apache http"), ("httpd", "apache2", "nginx")),
 )
+
+
+def _norm(text: str) -> str:
+    """Lower-case and flatten the punctuation that splits a product name in CPE (asp.net -> asp net)."""
+    return re.sub(r"[._\-:]+", " ", str(text or "").lower()).strip()
+
+
+def cpe_terms(cve: CveInfo | None) -> str:
+    """Vendor/product tokens from NVD's CPE summaries (``apache:log4j >=2.0.1`` -> ``apache log4j``).
+
+    CPE is a stronger signal than prose: a description mentions "spring" in passing, while the CPE says the
+    affected product *is* ``vmware:spring_framework``.
+    """
+    if cve is None:
+        return ""
+    tokens: list[str] = []
+    for entry in cve.affected:
+        head = str(entry).split(" ", 1)[0]  # drop the version range
+        tokens.extend(part for part in _norm(head).split() if part)
+    return " ".join(dict.fromkeys(tokens))
+
+
+def load_families(path: str | Path | None = None) -> tuple[tuple[str, tuple[str, ...], tuple[str, ...]], ...]:
+    """Built-in product families plus the ones an organisation adds in ``configs/families.yaml``.
+
+    The file is optional and its entries win over a built-in with the same label, so a site can correct a wrong
+    process name (a vendor that renames the binary) without editing code. A broken file never stops a plan.
+    """
+    source = Path(path or os.environ.get("HUNTING_FAMILIES") or FAMILIES_FILE)
+    extra: list[tuple[str, tuple[str, ...], tuple[str, ...]]] = []
+    try:
+        data = yaml.safe_load(source.read_text(encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError):
+        data = {}
+    for item in (data.get("families") or []) if isinstance(data, dict) else []:
+        if not isinstance(item, dict):
+            continue
+        label = str(item.get("label") or "").strip()
+        products = tuple(str(p).strip().lower() for p in (item.get("products") or []) if str(p).strip())
+        parents = tuple(str(p).strip().lower() for p in (item.get("parents") or []) if str(p).strip())
+        if label and products and parents:
+            extra.append((label, products, parents))
+    taken = {label for label, _, _ in extra}
+    return tuple([*extra, *[f for f in FAMILIES if f[0] not in taken]])
 
 
 def default_stops(significance: str, max_rows: int) -> list[StopCondition]:
@@ -96,13 +151,27 @@ class CoreResult:
     parent_names: tuple[str, ...] = ()
 
 
-def parent_family(bundle: IntelBundle) -> tuple[str, tuple[str, ...]]:
-    """Which process family serves the affected product, from the CVE text only (not from the PoC repos)."""
+def parent_family(
+    bundle: IntelBundle,
+    families: tuple[tuple[str, tuple[str, ...], tuple[str, ...]], ...] | None = None,
+) -> tuple[str, tuple[str, ...]]:
+    """Which process family serves the affected product, from the CVE alone (not from the PoC repos).
+
+    Matched on NVD's CPE vendor/product first and on the prose second, so a passing mention in the description is
+    only a fallback. Returning no family is not silent: ``build_core`` then records what a person must supply.
+    """
     cve = bundle.primary_cve
-    text = " ".join([cve.description, *cve.affected]).lower() if cve else ""
-    for label, keywords, names in FAMILIES:
-        if any(re.search(rf"(?<![a-z]){re.escape(k)}(?![a-z])", text) for k in keywords):
-            return label, names
+    if cve is None:
+        return "", ()
+    fams = families if families is not None else load_families()
+    cpe = cpe_terms(cve)  # already flattened
+    prose = _norm(" ".join([cve.description, *cve.affected]))
+    for haystack in (cpe, prose):
+        if not haystack:
+            continue
+        for label, keywords, names in fams:
+            if any(re.search(rf"(?<![a-z0-9]){re.escape(_norm(k))}(?![a-z0-9])", haystack) for k in keywords):
+                return label, names
     return "", ()
 
 
@@ -171,8 +240,21 @@ def build_core(bundle: IntelBundle, max_rows: int) -> CoreResult:
     oast = _values(bundle, "oast_domain", notes)
     oast = [d for d in oast if not any(d != o and d.endswith("." + o) for o in oast)]  # www.x.cn adds nothing over x.cn
     names = [n for n in _values(bundle, "file_name", notes) if n not in oast]  # interact.sh is a domain, not a dropped file
-    web_files = [n for n in names if n.rsplit(".", 1)[-1].lower() in WEB_EXEC]
-    dropped = [n for n in names if n.rsplit(".", 1)[-1].lower() in DROPPED_FILES]
+
+    def extension(name: str) -> str:
+        return name.rsplit(".", 1)[-1].lower() if "." in name else ""
+
+    web_files = [n for n in names if extension(n) in WEB_EXEC]
+    dropped = [n for n in names if extension(n) in DROPPED_FILES]
+    # An extension nobody listed (shell.phar, backdoor.cfm, a dotfile) used to vanish silently: no search, no note.
+    # It now gets the same file search as a known drop, and the plan says why, so a person can confirm.
+    unclassified = [n for n in names if extension(n) not in WEB_EXEC and extension(n) not in DROPPED_FILES]
+    if unclassified:
+        notes.append(
+            "file_name có đuôi chưa phân loại (" + ", ".join(unclassified) + ") sẽ được tìm như tệp do PoC tạo trên endpoint; "
+            "người duyệt xác nhận đây là tệp thật, không phải tên trong tài liệu"
+        )
+        dropped = [*dropped, *unclassified]
     res.parent_label, res.parent_names = parent_family(bundle)
 
     def make(stage_id: str, n: int, purpose: str, source: str, spl: str, fields: list[str], benign: str) -> Query | None:
@@ -240,6 +322,16 @@ def build_core(bundle: IntelBundle, max_rows: int) -> CoreResult:
                        ["dest", "user", "parent_process_name", "process_name", "process", "count"],
                        "Quản trị viên hoặc tác vụ bảo trì mở shell từ dịch vụ; so với tiến trình cha và thời điểm. "
                        "Họ tiến trình cha suy ra từ tên sản phẩm trong CVE: kiểm tra đúng tên tiến trình ở môi trường của bạn.")
+        # The search above only knows the child names in a list; an attacker who names the binary something else
+        # (x1, /dev/shm/.a) is invisible to it. This one asks for any child of the service, excluding the service's
+        # own forked children, so it catches a custom name at the cost of ordinary admin tasks.
+        push(s3, "S3", f"Mọi tiến trình con của dịch vụ bị tấn công ({res.parent_label}), kể cả tên tuỳ biến", "endpoint",
+                       f"search index={{{{INDEX_ENDPOINT}}}} parent_process_name IN ({parents}) NOT process_name IN ({parents}) "
+                       "| stats count min(_time) as first_seen max(_time) as last_seen by dest, user, parent_process_name, process_name | sort -count",
+                       ["dest", "user", "parent_process_name", "process_name", "count"],
+                       "Bắt cả tên tiến trình không có trong danh sách quen thuộc, đổi lại là nhiều kết quả hơn: tác vụ bảo trì "
+                       "của quản trị viên cũng là tiến trình con (cron, script triển khai). So thời điểm với các đợt quét và với kết quả "
+                       "của truy vấn ngay trên; tên tiến trình con đã bị loại khỏi truy vấn này để khỏi bắt chính dịch vụ tự fork.")
     else:
         res.manual_todo.append(
             "Chưa suy ra được dịch vụ / tiến trình cha từ tên sản phẩm trong CVE, nên kế hoạch KHÔNG có truy vấn tiến trình trên nguồn endpoint "

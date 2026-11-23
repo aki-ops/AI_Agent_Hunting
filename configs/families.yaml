@@ -1,0 +1,51 @@
+# Extra product families for the deterministic core (src/hunting/plan/core.py).
+#
+# A family answers one question: "if this CVE's product is affected, which process serves it on the host?"
+# The answer is only used to add a parent_process_name filter to endpoint process searches; without it the core
+# refuses to emit such a search (a shell started by an administrator looks the same as one started through a
+# webshell) and writes the gap into "Việc con người phải tự làm" instead.
+#
+# Matching order: NVD's CPE vendor/product first, then the CVE prose. An entry here wins over the built-in family
+# with the same label, so a site can correct a binary name that the vendor changed.
+#
+# Schema (all three keys are required; an entry missing one is ignored):
+#   label:    free text, shown in plan.md next to the search
+#   products: product/vendor tokens as they appear in NVD CPE or the CVE text (lower case)
+#   parents:  process names that serve the product, as they appear in your telemetry
+#             ('tomcat*' is a wildcard; use the name your process table really shows)
+#
+# Built-in families (Java, PHP, IIS/.NET, Node.js, Python, generic web server) are always active; the entries below
+# are additions. Delete what you do not run.
+
+families:
+  - label: "Redis"
+    products: [redis, redis-server]
+    parents: [redis-server, redis]
+
+  - label: "RabbitMQ / Erlang"
+    products: [rabbitmq, erlang]
+    parents: [beam.smp, epmd, erl]
+
+  - label: "Citrix ADC / NetScaler"
+    products: [netscaler, citrix_adc, netscaler_adc]
+    parents: [nsppe, nsproxy]
+
+  - label: "Fortinet (FortiGate / FortiWeb)"
+    products: [fortios, fortigate, fortiweb, fortiproxy]
+    parents: [httpsd, newcli, fortiweb]
+
+  - label: "VMware vCenter / ESXi"
+    products: [vcenter_server, esxi, vsphere]
+    parents: [vpxd, hostd, vmware-vpxd]
+
+  - label: "Zimbra"
+    products: [zimbra, zimbra_collaboration_suite]
+    parents: [java, mailboxd]
+
+  - label: "Atlassian (Confluence, Jira) on Tomcat"
+    products: [confluence_server, jira_server, confluence, jira]
+    parents: [java, java.exe, tomcat*]
+
+  - label: "Apache OFBiz"
+    products: [ofbiz]
+    parents: [java, java.exe]

@@ -65,9 +65,10 @@ Từ một PoC/CVE công khai, hệ thống tạo **kế hoạch săn** dạng "
 | Module | Vai trò |
 |---|---|
 | `intel/` | Thu NVD, KEV, GitHub (3 host cho phép, kiểm tra chuyển hướng), trích dấu vết |
-| `plan/core.py` | Dựng phần lõi tất định |
+| `plan/core.py` | Dựng phần lõi tất định; họ sản phẩm đọc thêm từ `configs/families.yaml` |
 | `plan/build.py` | Ghép lõi + gợi ý LLM đã kiểm tra; tính digest |
 | `plan/safety.py` | `check_spl`, `lint_bound`, quy tắc tiến trình cha |
+| `configs/families.yaml` | họ sản phẩm → tiến trình cha, site tự sửa được; tệp tuỳ chọn |
 | `plan/language.py` | Phát hiện chữ ngoại ngữ lẫn trong văn bản LLM |
 | `plan/runbook.py` | Sinh `RUNBOOK.md` |
 | `plan/render.py` | `plan.md`, `bind`, `bind_plan`, cửa sổ thời gian |
