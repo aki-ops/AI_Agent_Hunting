@@ -20,6 +20,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import time
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -27,7 +28,7 @@ from typing import Callable
 from urllib.parse import urlparse
 
 _ENV_KEYS = (
-    "LLM_ENDPOINT", "LLM_API_KEY", "LLM_MODEL", "LLM_TIMEOUT", "LLM_MAX_TOKENS",
+    "LLM_ENDPOINT", "LLM_API_KEY", "LLM_API_KEYS", "LLM_MODEL", "LLM_TIMEOUT", "LLM_MAX_TOKENS",
     "LLM_MODEL_FALLBACKS", "LLM_TEMPERATURE", "LLM_MIN_INTERVAL",
 )
 _LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1", "0.0.0.0")
@@ -75,6 +76,7 @@ class LlmSettings:
     timeout: int = 600
     max_tokens: int = 16000
     fallbacks: tuple[str, ...] = ()
+    api_keys: tuple[str, ...] = ()  # rotation pool; api_key is always api_keys[0]
     temperature: float | None = 0.0  # judge/advisor only; None = provider default
     min_interval: float = 0.0  # seconds between judge/advisor calls
 
@@ -99,6 +101,11 @@ class LlmSettings:
             name = name.strip()
             if name and name != model and name not in fallbacks:
                 fallbacks.append(name)
+        keys: list[str] = [key]
+        for extra in re.split(r"[,\s]+", (merged.get("LLM_API_KEYS", "") or "").strip()):
+            extra = extra.strip()
+            if extra and extra not in keys:
+                keys.append(extra)
         try:
             interval = max(0.0, float(merged.get("LLM_MIN_INTERVAL", 0) or 0))
         except ValueError:
@@ -110,6 +117,7 @@ class LlmSettings:
             timeout=int(merged.get("LLM_TIMEOUT", 600) or 600),
             max_tokens=int(merged.get("LLM_MAX_TOKENS", 16000) or 16000),
             fallbacks=tuple(fallbacks),
+            api_keys=tuple(keys),
             temperature=_parse_temperature(merged.get("LLM_TEMPERATURE", "0")),
             min_interval=interval,
         )
@@ -288,6 +296,17 @@ def run_async(coro):
 # fails after the last attempt with the original error.
 RETRY_DELAYS = (3.0, 10.0, 25.0)
 
+# A failure that means "this key cannot be used", so the next key in LLM_API_KEYS is worth trying.
+_KEY_ERROR_MARKERS = (
+    "invalid token", "invalid api key", "unauthorized", "forbidden", "401", "403", "429",
+    "rate limit", "ratelimit", "quota", "insufficient", "credit", "billing",
+)
+
+
+def is_key_error(error: BaseException) -> bool:
+    text = f"{type(error).__name__} {error}".lower()
+    return any(marker in text for marker in _KEY_ERROR_MARKERS)
+
 
 async def retry_async(factory, *, delays: tuple[float, ...] = RETRY_DELAYS, label: str = "LLM call", notes: list[str] | None = None):
     """Await ``factory()`` and retry on any exception with backoff; re-raise the last error.
@@ -325,9 +344,27 @@ class PeakLlm:
         self.prompt_tokens = 0
         self.completion_tokens = 0
         self.model_switches: list[str] = []
+        self.key_switches: list[str] = []
         self._fallbacks = list(settings.fallbacks)
+        self._keys = list(settings.api_keys) or [settings.api_key]
+        self._key_index = 0
         self._temperature_ok = settings.temperature is not None
         self._last_call = 0.0
+
+    # -- key rotation ----------------------------------------------------------------------
+    def rotate_key(self, error: BaseException | None = None) -> bool:
+        """Move to the next API key in ``LLM_API_KEYS`` (sticky for the rest of the run).
+
+        Only key-shaped failures (401/403/429, invalid token, quota) rotate; a broken local installation never
+        burns a key. Keys are tried before models: one exhausted key must not cost a whole model.
+        """
+        if isinstance(error, ImportError) or self._key_index + 1 >= len(self._keys):
+            return False
+        self._key_index += 1
+        self.settings = replace(self.settings, api_key=self._keys[self._key_index])
+        self.config_path = configure_peak(self.settings, Path(self.config_path).parent)
+        self.key_switches.append(f"key {self._key_index}")
+        return True
 
     # -- model fallback ------------------------------------------------------------------
     def switch_model(self, error: BaseException | None = None) -> bool:
@@ -395,8 +432,11 @@ class PeakLlm:
             except TokenBudgetExceeded:
                 raise
             except Exception as exc:
-                if not self.switch_model(exc):
-                    raise
+                if is_key_error(exc) and self.rotate_key(exc):
+                    continue
+                if self.switch_model(exc):
+                    continue
+                raise
         return self.redactor.unmask(text) if self.redactor else text
 
     @property

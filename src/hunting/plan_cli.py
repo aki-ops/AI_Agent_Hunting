@@ -56,6 +56,7 @@ def _parser() -> argparse.ArgumentParser:
     a.add_argument("--offline", action="store_true", help="no LLM at all: the deterministic core plan only (same result for every model)")
     a.add_argument("--no-peak", action="store_true", help="skip PEAK Assistant's ABLE/plan (faster, fewer tokens)")
     a.add_argument("--refresh", action="store_true", help="ignore cached PEAK output")
+    a.add_argument("--peak-timeout", type=int, default=420, help="seconds allowed per PEAK Assistant step [default: 420]")
     a.add_argument("--token-budget", type=int, default=0, help="max LLM tokens for the whole run; 0 = unlimited")
     a.add_argument("--cache-dir", default="artifacts/.cache")
     a.add_argument("--out", help="output root [default: artifacts/plans]")
@@ -134,8 +135,9 @@ def _plan(args: argparse.Namespace) -> int:
         )
         print("[+] PEAK Assistant: ABLE table + hunt plan (a few minutes) ...")
         peak = run_peak_texts(
-            hypothesis=hypothesis, research=digest(bundle, per_file=1500, max_chars=9000), data_document=catalog_text(),
+            hypothesis=hypothesis, research=digest(bundle, per_file=1000, max_chars=6000), data_document=catalog_text(),
             local_context=PEAK_LOCAL_CONTEXT, technique=label, llm=llm, cache_dir=Path(args.cache_dir), refresh=args.refresh,
+            timeout=args.peak_timeout,
         )
         for note in peak.notes:
             print(f"    peak: {note}")

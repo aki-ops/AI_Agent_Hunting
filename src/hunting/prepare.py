@@ -26,6 +26,7 @@ import hashlib
 import io
 import json
 import logging
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -137,6 +138,39 @@ async def _peak_prepare(
     )
 
 
+def _cap_planner_turns(max_messages: int = 14) -> None:
+    """Bound PEAK's planner/critic loop.
+
+    ``plan_hunt`` runs a ``RoundRobinGroupChat`` whose ONLY termination is the critic writing
+    ``YYY-TERMINATE-YYY``; there is no turn limit. A model that never writes that token (or keeps rewriting the
+    plan) loops until the outer ``wait_for``, and cancelling that team does not always take effect. Adding a
+    ``MaxMessageTermination`` beside the text condition makes the loop always end, so the timeout is a backstop
+    instead of the only stop. ``PEAK_MAX_TURNS`` overrides the cap.
+
+    The cap counts EVERY message in the team state, and ``plan_hunt`` seeds the state with six user messages
+    (research, local data, hypothesis, ABLE, data discovery, local context), so the usable agent turns are
+    ``max_messages - 6``. A cap at or below 6 ends the run before any agent speaks.
+    """
+    try:
+        import peak_assistant.planning_assistant as _pa
+        from autogen_agentchat.conditions import MaxMessageTermination
+        from autogen_agentchat.teams import RoundRobinGroupChat as _RR
+    except ImportError:  # PEAK not installed: nothing to patch
+        return
+    if getattr(_pa, "_hunting_turn_capped", False):
+        return
+    original = _RR
+
+    def patched(*args, **kwargs):
+        cap = MaxMessageTermination(max_messages)
+        existing = kwargs.get("termination_condition")
+        kwargs["termination_condition"] = (existing | cap) if existing is not None else cap
+        return original(*args, **kwargs)
+
+    _pa.RoundRobinGroupChat = patched
+    _pa._hunting_turn_capped = True
+
+
 async def _peak_prepare_texts(
     *, hypothesis: str, research: str, data_document: str, local_context: str, technique: str,
     timeout: int, use_research: bool, result: PrepareResult,
@@ -145,6 +179,11 @@ async def _peak_prepare_texts(
     from peak_assistant.able_assistant import able_table
     from peak_assistant.planning_assistant import plan_hunt
     from peak_assistant.utils.result_extractors import extract_hunt_plan
+
+    try:
+        _cap_planner_turns(int(os.environ.get("PEAK_MAX_TURNS", "14") or 14))
+    except ValueError:
+        _cap_planner_turns()
 
     if use_research:
         try:

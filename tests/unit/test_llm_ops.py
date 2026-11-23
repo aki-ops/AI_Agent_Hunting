@@ -174,6 +174,141 @@ def test_without_a_fallback_the_error_is_raised(monkeypatch, tmp_path: Path):
         PeakLlm(_settings(), tmp_path / "model_config.json")("hello")
 
 
+# --- multiple API keys -------------------------------------------------------------------
+
+def test_settings_parse_a_key_pool_keeping_the_primary_first(tmp_path: Path, monkeypatch):
+    for key in llm_mod._ENV_KEYS:
+        monkeypatch.delenv(key, raising=False)
+    env = tmp_path / ".env"
+    env.write_text(
+        "LLM_ENDPOINT=https://llm.example/v1\nLLM_API_KEY=k1\nLLM_MODEL=a\nLLM_API_KEYS= k2, k3 k2 \n", encoding="utf-8")
+    s = LlmSettings.from_env(env)
+    assert s.api_keys == ("k1", "k2", "k3")  # primary first, duplicates dropped
+    env.write_text("LLM_ENDPOINT=https://llm.example/v1\nLLM_API_KEY=k1\nLLM_MODEL=a\n", encoding="utf-8")
+    assert LlmSettings.from_env(env).api_keys == ("k1",)  # a single key still works
+
+
+def test_a_dead_key_is_replaced_before_a_model_is_burned(monkeypatch, tmp_path: Path):
+    _fast_retry(monkeypatch)
+    seen: list[tuple[str, str]] = []
+
+    async def fake_ask(self, prompt, system):
+        seen.append((self.settings.api_key, self.settings.model))
+        if self.settings.api_key == "k1":
+            raise RuntimeError("401 Invalid token")
+        return "ok"
+
+    monkeypatch.setattr(PeakLlm, "_ask", fake_ask)
+    llm = PeakLlm(_settings(api_key="k1", api_keys=("k1", "k2"), fallbacks=("b",)), tmp_path / "model_config.json")
+    assert llm("hello") == "ok"
+    # retry handles the transient attempts, then the key rotates, and only keys switch (model untouched)
+    assert seen[0] == ("k1", "a") and seen[-1] == ("k2", "a")
+    assert llm.settings.api_key == "k2" and llm.settings.model == "a"
+    assert llm.key_switches == ["key 1"] and llm.model_switches == []
+
+
+def test_when_the_key_pool_is_spent_the_model_fallback_still_runs(monkeypatch, tmp_path: Path):
+    _fast_retry(monkeypatch)
+    seen: list[tuple[str, str]] = []
+
+    async def fake_ask(self, prompt, system):
+        seen.append((self.settings.api_key, self.settings.model))
+        if self.settings.model == "a":
+            raise RuntimeError("429 rate limit")
+        return "ok"
+
+    monkeypatch.setattr(PeakLlm, "_ask", fake_ask)
+    llm = PeakLlm(_settings(api_key="k1", api_keys=("k1",), fallbacks=("b",)), tmp_path / "model_config.json")
+    assert llm("hello") == "ok"
+    assert seen[-1] == ("k1", "b")  # one key only: the model fallback still runs
+    assert llm.model_switches == ["a -> b"] and llm.key_switches == []
+
+
+def test_a_non_key_error_does_not_burn_a_key(monkeypatch, tmp_path: Path):
+    _fast_retry(monkeypatch)
+    seen: list[tuple[str, str]] = []
+
+    async def fake_ask(self, prompt, system):
+        seen.append((self.settings.api_key, self.settings.model))
+        if self.settings.model == "a":
+            raise RuntimeError("404 model_not_found")
+        return "ok"
+
+    monkeypatch.setattr(PeakLlm, "_ask", fake_ask)
+    llm = PeakLlm(_settings(api_key="k1", api_keys=("k1", "k2"), fallbacks=("b",)), tmp_path / "model_config.json")
+    assert llm("hello") == "ok"
+    assert seen[-1] == ("k1", "b")
+    assert llm.key_switches == [] and llm.model_switches == ["a -> b"]
+
+
+def test_key_error_markers():
+    assert llm_mod.is_key_error(RuntimeError("401 Invalid token")) is True
+    assert llm_mod.is_key_error(RuntimeError("429 Too Many Requests")) is True
+    assert llm_mod.is_key_error(RuntimeError("insufficient credit")) is True
+    assert llm_mod.is_key_error(RuntimeError("404 model_not_found")) is False
+    assert llm_mod.is_key_error(ImportError("no peak")) is False
+
+
+# --- PEAK planner loop cap ---------------------------------------------------------------
+
+def _fake_peak(monkeypatch):
+    """Record the message cap and the composed termination condition instead of building a real team."""
+    pa = pytest.importorskip("peak_assistant.planning_assistant")
+    conds = pytest.importorskip("autogen_agentchat.conditions")
+    seen: list[int] = []
+
+    class FakeCap:
+        def __init__(self, max_messages):
+            seen.append(max_messages)
+
+        def __or__(self, other):  # what MaxMessageTermination | existing returns in autogen
+            return ("or", self, other)
+
+    class FakeTeam:
+        def __init__(self, **kw):
+            self.kw = kw
+
+    monkeypatch.setattr("autogen_agentchat.teams.RoundRobinGroupChat", FakeTeam)
+    monkeypatch.setattr(conds, "MaxMessageTermination", FakeCap)
+    monkeypatch.setattr(pa, "_hunting_turn_capped", False, raising=False)
+    return pa, seen
+
+
+def test_planner_loop_gets_a_message_cap_beside_the_text_termination(monkeypatch):
+    pa, seen = _fake_peak(monkeypatch)
+    from autogen_agentchat.conditions import TextMentionTermination
+
+    from hunting.prepare import _cap_planner_turns
+
+    _cap_planner_turns(14)
+    team = pa.RoundRobinGroupChat(participants=[], termination_condition=TextMentionTermination("STOP"))
+    assert seen == [14]  # the cap alone would have killed the run before any agent spoke
+    combined = team.kw["termination_condition"]
+    assert type(combined).__name__.startswith("Or")  # text kept, cap added beside it (not replacing it)
+
+
+def test_planner_cap_without_an_existing_condition_is_the_only_stop(monkeypatch):
+    pa, seen = _fake_peak(monkeypatch)
+    from hunting.prepare import _cap_planner_turns
+
+    _cap_planner_turns(14)
+    team = pa.RoundRobinGroupChat(participants=[])
+    assert seen == [14] and not isinstance(team.kw["termination_condition"], tuple)
+
+
+def test_planner_cap_is_not_applied_twice(monkeypatch):
+    pa, seen = _fake_peak(monkeypatch)
+    from autogen_agentchat.conditions import TextMentionTermination
+
+    from hunting.prepare import _cap_planner_turns
+
+    _cap_planner_turns(14)
+    already = pa.RoundRobinGroupChat
+    _cap_planner_turns(14)
+    pa.RoundRobinGroupChat(participants=[], termination_condition=TextMentionTermination("STOP"))
+    assert pa.RoundRobinGroupChat is already and seen == [14]
+
+
 def test_redactor_masks_outbound_text_and_restores_the_reply(monkeypatch, tmp_path: Path):
     _fast_retry(monkeypatch)
     redactor = Redactor()

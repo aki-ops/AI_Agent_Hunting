@@ -139,6 +139,8 @@ Vận hành LLM (đều tuỳ chọn):
 | `--token-budget N` | tối đa N token mỗi PoC (mọi agent kể cả trong PEAK); chạm trần thì các lời gọi sau bị từ chối, không retry |
 | `--cache-dir DIR` / `--no-cache` / `--refresh-prepare` | cache kết quả PEAK Prepare theo (PoC, mô tả dữ liệu, model, phiên bản PEAK): chạy lại cùng PoC là tức thì và cho đúng cùng ABLE/kế hoạch |
 | `LLM_MODEL_FALLBACKS`, `LLM_TEMPERATURE`, `LLM_MIN_INTERVAL` | model dự phòng, temperature cho judge/advisor (mặc định 0), giãn cách giữa các lời gọi |
+| `LLM_API_KEYS` | danh sách khoá dự phòng (phẩy hoặc khoảng trắng). Chỉ xoay khi khoá hiện tại lỗi 401/403/429 hoặc hạn mức, và luôn thử hết khoá **trước** khi đổi model |
+| `PEAK_MAX_TURNS`, `--peak-timeout` | chặn số message của vòng planner/critic (mặc định 14, đếm cả 6 message khởi tạo) và số giây mỗi bước PEAK (mặc định 420); vòng của PEAK chỉ dừng khi critic viết một chuỗi đánh dấu nên rất dễ chạy mãi |
 
 Báo cáo ghi model thực sự trả lời (khác `auto`), token của mọi agent (kể cả PEAK), số lần chuyển model dự phòng và trạng thái cache.
 
