@@ -200,6 +200,57 @@ def test_a_budget_error_stops_as_budget_not_as_llm_error():
     assert result.stopped == "budget" and len(result.steps) == 1
 
 
+# --- H3: optional arguments ---------------------------------------------------------------
+
+def test_an_optional_argument_may_be_left_out():
+    tool = Tool("q", "Query.", {"where": "filter", "limit": "rows"}, lambda a: f"limit={a.get('limit', 50)}",
+                required=("where",))
+    llm = Scripted('{"thought": "a", "tool": "q", "args": {"where": "x=1"}}', '{"thought": "b", "final": "ok"}')
+    result = Harness(llm, [tool]).run("task")
+    assert result.steps[0].observation == "limit=50"
+
+
+def test_a_required_argument_is_still_enforced():
+    tool = Tool("q", "Query.", {"where": "filter", "limit": "rows"}, lambda a: "ok", required=("where",))
+    llm = Scripted('{"thought": "a", "tool": "q", "args": {"limit": 5}}', '{"thought": "b", "final": "done"}')
+    result = Harness(llm, [tool], attempts=2).run("task")
+    assert result.answer == "done"
+    assert "missing argument(s) for q: where" in llm.prompts[1]
+
+
+def test_the_prompt_marks_optional_arguments():
+    tool = Tool("q", "Query.", {"where": "filter", "limit": "rows"}, lambda a: "ok", required=("where",))
+    spec = ToolRegistry([tool]).spec()
+    assert "limit (rows) [optional]" in spec and "where (filter)" in spec
+
+
+def test_a_required_name_must_be_declared():
+    with pytest.raises(ValueError, match="not declared"):
+        Tool("q", "Query.", {"where": "filter"}, lambda a: "ok", required=("where", "limit"))
+
+
+# --- H5: tool policy ----------------------------------------------------------------------
+
+def test_the_allow_list_narrows_what_the_model_can_call():
+    llm = Scripted('{"thought": "a", "tool": "hidden", "args": {}}', '{"thought": "b", "final": "ok"}')
+    harness = Harness(llm, [_clock(), Tool("hidden", "Hidden.", {}, lambda a: "x")], allow_tools=("now",))
+    assert harness.tools.names() == ["now"]
+    harness.run("task")
+    assert "unknown tool 'hidden'" in llm.prompts[1]
+
+
+def test_an_allow_list_typo_is_an_error_not_a_no_op():
+    with pytest.raises(ValueError, match="unregistered"):
+        Harness(Scripted(), [_clock()], allow_tools=("now", "nope"))
+
+
+def test_a_write_tool_stops_a_read_only_run_at_construction():
+    writer = Tool("write", "Writes.", {}, lambda a: "ok", read_only=False)
+    with pytest.raises(ValueError, match="not read-only"):
+        Harness(Scripted(), [_clock(), writer])
+    Harness(Scripted(), [_clock(), writer], require_read_only=False)  # explicitly allowed
+
+
 def test_the_registry_refuses_duplicate_names():
     registry = ToolRegistry([_clock()])
     with pytest.raises(ValueError, match="duplicate"):

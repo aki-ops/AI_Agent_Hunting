@@ -32,8 +32,20 @@ class Tool:
     description: str
     parameters: dict[str, str]
     run: Callable[[dict[str, Any]], Any]
-    read_only: bool = True  # a hint for the plan/report; the harness itself never assumes it
+    required: tuple[str, ...] | None = None  # None = every declared argument is required (backwards compatible)
+    read_only: bool = True  # enforced by Harness(require_read_only=...) before the first call
     timeout_s: float | None = None  # per-tool override of the harness limit
+
+    def __post_init__(self) -> None:
+        if self.required is None:
+            return
+        unknown = sorted(set(self.required) - set(self.parameters))
+        if unknown:
+            raise ValueError(f"tool {self.name!r}: required names not declared in parameters: {', '.join(unknown)}")
+
+    @property
+    def required_names(self) -> tuple[str, ...]:
+        return tuple(self.required) if self.required is not None else tuple(self.parameters)
 
 
 class ToolRegistry:
@@ -53,6 +65,9 @@ class ToolRegistry:
     def names(self) -> list[str]:
         return sorted(self._tools)
 
+    def tools(self) -> list[Tool]:
+        return [self._tools[name] for name in self.names()]
+
     def __len__(self) -> int:
         return len(self._tools)
 
@@ -61,7 +76,10 @@ class ToolRegistry:
         lines: list[str] = []
         for name in self.names():
             tool = self._tools[name]
-            args = ", ".join(f"{k} ({v})" for k, v in tool.parameters.items()) or "no arguments"
+            required = set(tool.required_names)
+            args = ", ".join(
+                f"{k} ({v})" + ("" if k in required else " [optional]") for k, v in tool.parameters.items()
+            ) or "no arguments"
             lines.append(f"- {name}: {tool.description} Arguments: {args}.")
         return "\n".join(lines) or "- (no tools; answer from the task text)"
 
@@ -172,9 +190,12 @@ class Harness:
         tool_timeout_s: float = 60.0,
         sample_rows: int = MAX_SAMPLE_ROWS,
         budget_error: type[BaseException] | None = None,
+        allow_tools: tuple[str, ...] | None = None,
+        require_read_only: bool = True,
     ) -> None:
         self.llm = llm
-        self.tools = tools if isinstance(tools, ToolRegistry) else ToolRegistry(tools)
+        registry = tools if isinstance(tools, ToolRegistry) else ToolRegistry(tools)
+        self.tools = self._apply_policy(registry, allow_tools, require_read_only)
         self.max_steps = max(1, max_steps)
         self.attempts = max(1, attempts)
         self.system = system
@@ -185,6 +206,29 @@ class Harness:
         # The harness does not import the LLM layer, so the caller names the exception that means "spent budget";
         # it then stops as "budget" instead of the generic "llm_error".
         self.budget_error = budget_error
+
+    # -- policy: decided once, before the model can call anything ------------------------------
+    @staticmethod
+    def _apply_policy(
+        registry: ToolRegistry, allow_tools: tuple[str, ...] | None, require_read_only: bool,
+    ) -> ToolRegistry:
+        """Narrow the registry the model sees, and refuse a tool that breaks the policy.
+
+        ``allow_tools`` is an explicit permit list (a typo in it is an error, not a silent no-op).
+        ``require_read_only`` enforces what ``Tool.read_only`` claims: a write tool in a read-only run stops the run
+        at construction instead of surprising a reviewer afterwards.
+        """
+        exposed = registry
+        if allow_tools is not None:
+            missing = [name for name in allow_tools if registry.get(name) is None]
+            if missing:
+                raise ValueError(f"allow_tools names unregistered tool(s): {', '.join(missing)}")
+            exposed = ToolRegistry([registry.get(name) for name in allow_tools])  # type: ignore[list-item]
+        if require_read_only:
+            writers = [tool.name for tool in exposed.tools() if not tool.read_only]
+            if writers:
+                raise ValueError(f"policy: not read-only in a read-only run: {', '.join(writers)}")
+        return exposed
 
     # -- prompt -------------------------------------------------------------------------
     def _prompt(self, task: str, steps: list[Step], complaint: str = "") -> str:
@@ -221,7 +265,7 @@ class Harness:
         if not isinstance(args, dict):
             return None, '"args" must be a JSON object'
         known = set(registered.parameters)
-        missing = sorted(known - set(args))
+        missing = sorted(set(registered.required_names) - set(args))
         extra = sorted(set(args) - known)
         if missing:
             return None, f"missing argument(s) for {tool}: {', '.join(missing)}"

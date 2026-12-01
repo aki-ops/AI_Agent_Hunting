@@ -2,7 +2,7 @@
 
 - **Trạng thái:** báo cáo hợp nhất (thay cho các bản rời trước đây)
 - **Nhánh:** `huy` · **Ngày:** 2026-11-23
-- **Kiểm thử tại thời điểm viết:** `pytest tests -q` → **282 passed**, `ruff check` sạch
+- **Kiểm thử tại thời điểm viết:** `pytest tests -q` → **289 passed**, `ruff check` sạch
 - **Tài liệu liên quan:** [`HUONG-DAN-SU-DUNG.md`](HUONG-DAN-SU-DUNG.md) (cách chạy), [`LUONG-HOAT-DONG.md`](LUONG-HOAT-DONG.md) (luồng + vị trí mã)
 
 ## 0. Quy ước trung thực
@@ -231,10 +231,10 @@ phép chấm chấp nhận nhiều cách diễn đạt nên nó kiểm **sự ki
 | 8 | Ngân sách token **mỗi lượt agent** | Đủ (H1) | `agent --token-budget`, chạm trần → `stopped=budget`, khối `llm` trong `result.json` | — |
 | 9 | Trần thời gian **mỗi tool** | Đủ (H2) | `--tool-timeout` (và `Tool.timeout_s`); quá hạn → `ERROR: timeout`, vòng tiếp tục | chưa **giết** được truy vấn đang chạy (chỉ không chờ nó) |
 | 10 | Kiểm kết quả tool + lỗi có kiểu | Một phần | lỗi thành `ERROR: ...` | schema kết quả, mã lỗi |
-| 11 | Tham số tuỳ chọn | **Thiếu** | `args` phải khớp chính xác khoá khai báo | `required: [...]` |
+| 11 | Tham số tuỳ chọn | Đủ (H3) | `Tool.required`: thiếu khoá tuỳ chọn vẫn chạy; `spec()` đánh dấu `[optional]`; `query_events` chỉ bắt buộc `where` | — |
 | 12 | Nén quan sát | Đủ (H4) | `compact()`: list dài → `_count` + `_sample`; nói rõ "n item(s) omitted"; đo thật **58.707 → 3.059 ký tự (giảm 95%)**, `--sample-rows` đổi được | — |
 | 13 | Quản lý ngữ cảnh | **Thiếu** | transcript dài vô hạn | cắt/tóm tắt theo ngân sách token |
-| 14 | Chính sách tool | Một phần | `read_only=True` chỉ là **nhãn**, chưa ép | ép chỉ đọc; allowlist theo lượt |
+| 14 | Chính sách tool | Đủ (H5) | `Harness(allow_tools=..., require_read_only=True)` kiểm **trước** lần gọi đầu; allowlist sai tên là lỗi | — |
 | 15 | Người trong vòng lặp (agent) | **Thiếu** | `plan` có cổng, `agent` chưa | ghi quyết định của người vào `result.json` |
 | 16 | Đánh giá hành vi | Đủ (H6) | `eval/agent-tasks.jsonl` (11 task), `scripts/eval_agent.py`; chạy thật **11/11**, 3,09 bước, 4.982 token/task; kết quả ở `results/agent-eval-2026-12-01/` | mẫu còn nhỏ, một bộ dữ liệu |
 
@@ -248,21 +248,22 @@ phép chấm chấp nhận nhiều cách diễn đạt nên nó kiểm **sự ki
 | Nối `main.py agent`, tool CDB, `conventions.py`, ghi chú khi cắt, P13/0-tệp | `16caf72` |
 | Trần token mỗi lượt `agent` + trần thời gian mỗi tool (H1, H2) | `d45c425` |
 | Nén quan sát theo cấu trúc, giảm 95% ký tự (H4) | `13a899e` |
-| Bộ đánh giá hành vi 11 task, chạy thật 11/11 (H6) | commit này |
+| Bộ đánh giá hành vi 11 task, chạy thật 11/11 (H6) | `ca51563` |
+| Tham số tuỳ chọn + ép chính sách tool (H3, H5) | commit này |
 
 ### 7.4. Việc còn lại để thành harness hoàn chỉnh
 
 | Mã | Việc | Vì sao | Nghiệm thu | Công |
 |---|---|---|---|---|
-| **H3** | `required` args + schema kết quả | tool thật có tham số tuỳ chọn; kết quả cần kiểm | khai báo `required`, thiếu khoá tuỳ chọn vẫn chạy | 4h |
 
-| **H5** | Ép chính sách tool | `read_only` hiện chỉ là nhãn | tool ghi ngoài allowlist bị từ chối; test | 4h |
+
+
 
 | **H7** | Trạng thái lượt chạy + resume | dừng giữa đường là mất | `state.json` ghi bước; chạy lại tiếp được | 1 ngày |
 | **H8** | Nhiều tool mỗi bước | đỡ vòng lặp, rẻ hơn | `{"tools":[...]}` chạy tuần tự, trace như cũ | 1 ngày |
 | **H9** | Chạy hàng loạt | săn nhiều giả thuyết | `agent --tasks-file f.jsonl`, có tổng kết | 1 ngày |
 
-Đã xong: **H1, H2, H4, H6**. Còn: H3, H5, H7–H9 (thứ tự đề nghị: H3 → H5 → H7 → H8 → H9).
+Đã xong: **H1, H2, H3, H4, H5, H6**. Còn lại là nhóm điều phối (L4): H7 (resume), H8 (nhiều tool/bước), H9 (chạy hàng loạt).
 
 ### 7.5. Điều kiện tuyên bố "harness hoàn chỉnh"
 

@@ -52,8 +52,9 @@ def telemetry_tools(source: RowSource) -> list[Tool]:
             ),
             parameters={
                 "where": "SQL boolean filter over the event columns; use 1=1 only if you really need a sample",
-                "limit": f"rows to return, 1..{MAX_TOOL_ROWS}",
+                "limit": f"rows to return, 1..{MAX_TOOL_ROWS} [default: {DEFAULT_TOOL_ROWS}]",
             },
+            required=("where",),  # limit is optional: the tool already defaults and clamps it
             run=query,
             read_only=True,
         ),

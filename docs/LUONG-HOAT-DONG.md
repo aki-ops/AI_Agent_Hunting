@@ -182,6 +182,7 @@ flowchart TD
 | Đổi bước runbook | `plan/runbook.py::build_runbook` (câu hỏi cổng: `plan/conventions.py: GATE_QUESTIONS`) |
 | Đổi hợp đồng dữ liệu | `plan/schema.py` (nhớ `main.py schema`) |
 | Đổi hợp đồng harness với model | `harness/loop.py::SYSTEM`, `Harness._parse` |
+| Giới hạn tool được gọi / cho phép tool ghi | `Harness(allow_tools=..., require_read_only=...)`; khai báo `read_only` trên `Tool` |
 | Thêm nguồn dữ liệu / loại dấu vết / mức ý nghĩa | `plan/schema.py` (Literal) — các tuple ở `plan/conventions.py` tự theo; nhớ thêm mục vào `plan/catalog.py` |
 | Thêm tool cho agent | `src/hunting/tools.py::telemetry_tools` (hoặc truyền danh sách khác vào `Harness`) |
 | Đổi câu hỏi cổng người | `plan/conventions.py::GATE_QUESTIONS` |

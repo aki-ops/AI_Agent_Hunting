@@ -173,6 +173,8 @@ print(result.answer, result.stopped, result.to_dict()["steps"])
 
 Hợp đồng với model: đúng **một** object `{"thought","tool","args"}` hoặc `{"thought","final"}`. Sai thì gửi lại (≤ `attempts`); tool lỗi thành `ERROR: ...` và vòng tiếp tục; gọi trùng `tool+args` liền nhau thì không chạy lại.
 
+Tham số: khai báo `required=("where",)` thì các khoá còn lại là tuỳ chọn (prompt ghi `[optional]`). Chính sách: `Harness(..., allow_tools=("query_events",))` giới hạn tool được gọi; `require_read_only=True` (mặc định) từ chối chạy nếu có tool khai `read_only=False` — kiểm **trước** lần gọi đầu, không phải sau khi đã ghi.
+
 Muốn thành M-LTH thật, chỉ cần thêm một tool đọc dữ liệu (ví dụ `query_events` trên CDB); không sửa gì trong harness.
 
 ## 8. Pipeline lab trên BOTS v1 (tuỳ chọn)
