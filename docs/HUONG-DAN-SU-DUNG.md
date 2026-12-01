@@ -137,6 +137,8 @@ Hai tool model có thể gọi: `describe_data` (loại sự kiện, số dòng,
 
 Kỳ vọng của một lượt tốt: model xem dữ liệu → query → **đổi cách lọc khi rỗng** → trả lời kèm bằng chứng. Nếu chạm `max_steps`, `stopped=max_steps` và `answer` là suy nghĩ cuối (chưa phải kết luận).
 
+Chưa có (đang ở mức L2, xem báo cáo mục 7): trần token riêng cho lượt `agent`, timeout mỗi tool, tham số tuỳ chọn, và bộ đánh giá hành vi. Vì vậy kết luận của `agent` là **advisory**, luôn cần người đọc transcript.
+
 ### 7.2. Dùng như thư viện
 
 ```python

@@ -159,7 +159,7 @@ Chi tiết lệnh và transcript: `HUONG-DAN-SU-DUNG.md` mục 7.
 | `bind`/`verify`/`check`/pivot | 0 | 0 | thuần mã |
 | Chạy lại cùng input (cache) | 0 thật | 0 | 17,8s → 0,0s, digest y hệt |
 
-### 4.6. Pipeline lab trên BOTS v1 (nhánh phụ, giữ làm bộ thử)
+### 4.8. Pipeline lab trên BOTS v1 (nhánh phụ, giữ làm bộ thử)
 
 0 FP trên 4,38 triệu dòng benign; Joomla RCE MATCHED trên 19,7 nghìn dòng tấn công thật; judge `INCONCLUSIVE 0,82` — kết luận **đúng** vì chỉ thấy recon, thiếu payload khai thác.
 
@@ -172,6 +172,7 @@ Chi tiết lệnh và transcript: `HUONG-DAN-SU-DUNG.md` mục 7.
 - `check` chứng minh kế hoạch đúng *quy trình*, không chứng minh *đúng nội dung phát hiện*.
 - Lõi hẹp: chỉ tìm chuỗi có trong PoC/CVE; không suy luận biến thể.
 - Bộ phát hiện từ ngoại ngữ là heuristic (ví dụ báo nhầm `marshalsec`, `tomcatwar`).
+- **Harness mới ở mức L2** (mục 7.1): chưa có trần token cho riêng lượt `agent`, chưa có timeout mỗi tool, `read_only` mới là nhãn chứ chưa ép, chưa có bộ đánh giá hành vi. Chưa nên so sánh chất lượng M-LTH với M-ATH khi các điểm này còn mở.
 
 ## 6. Ba loại săn của PEAK: đang ở đâu
 
@@ -184,7 +185,90 @@ Chi tiết lệnh và transcript: `HUONG-DAN-SU-DUNG.md` mục 7.
 
 Điểm cần nói rõ trong mọi báo cáo: **M-ATH hiện tại không phải agent** — nó là bộ phân loại được gọi sau một lượt chạy tất định. Chỉ khi nối harness + tool truy vấn mới thành M-LTH.
 
-## 7. Kế hoạch phát triển
+## 7. Harness: đã đủ chưa, và còn gì để hoàn chỉnh
+
+### 7.1. Định nghĩa "hoàn chỉnh" theo 4 mức
+
+Định nghĩa phải kiểm được, nếu không thì "hoàn chỉnh" chỉ là cảm giác.
+
+| Mức | Nghĩa | Điều kiện kiểm được | Trạng thái |
+|---|---|---|---|
+| **L1 — vòng lặp** | model tự chọn bước tiếp qua tool | có `Harness.run`, sửa lời gọi hỏng, chặn gọi trùng, chặn số bước | **Đạt** |
+| **L2 — được dự án dùng** | có lệnh, có tool thật, có bằng chứng | `main.py agent` sinh transcript + trace, chạy trên CDB thật | **Đạt** (2026-11-23) |
+| **L3 — harness vận hành được** | chịu lỗi, có trần, tái lập, đo được, có người duyệt | xem 7.4 (H1–H6) | **Một phần** |
+| **L4 — điều phối** | nhiều task, nhiều tool/bước, chạy hàng loạt | xem 7.4 (H7–H9) | **Chưa** |
+
+### 7.2. Ma trận năng lực
+
+| # | Năng lực | Trạng thái | Bằng chứng | Còn thiếu |
+|---|---|---|---|---|
+| 1 | Vòng điều khiển có chặn | Đủ | `harness/loop.py::Harness.run` | — |
+| 2 | Hợp đồng một bước + gửi lại sửa | Đủ | `Harness._parse`, `attempts=2` | — |
+| 3 | Chống lặp vô hạn | Đủ | chặn `max_steps`, chặn trùng `tool+args` | — |
+| 4 | Tool registry + mô tả cho prompt | Đủ | `Tool`, `ToolRegistry.spec` | — |
+| 5 | Chịu lỗi LLM (retry, key, model) | Đủ | `llm.py::retry_async`, `rotate_key`, `switch_model` | — |
+| 6 | Tái lập phần LLM | Đủ | completion cache; 17,8s → 0,0s, cùng digest | chưa có replay transcript |
+| 7 | Trace từng bước và từng lời gọi | Đủ | `artifacts/traces/llm.jsonl`, `agent.jsonl` | chưa có tổng kết mỗi lượt, chưa xoay vòng |
+| 8 | Ngân sách token **mỗi lượt agent** | **Thiếu** | `METER` có, nhưng `agent_cli` không đặt trần | `--token-budget` cho `agent`, in chi phí |
+| 9 | Trần thời gian **mỗi tool** | **Thiếu** | chỉ có trần cho lời gọi LLM | timeout + huỷ tool chậm |
+| 10 | Kiểm kết quả tool + lỗi có kiểu | Một phần | lỗi thành `ERROR: ...` | schema kết quả, mã lỗi |
+| 11 | Tham số tuỳ chọn | **Thiếu** | `args` phải khớp chính xác khoá khai báo | `required: [...]` |
+| 12 | Nén quan sát | Một phần | cắt 2000 ký tự | tóm tắt theo số dòng thay vì cắt thô |
+| 13 | Quản lý ngữ cảnh | **Thiếu** | transcript dài vô hạn | cắt/tóm tắt theo ngân sách token |
+| 14 | Chính sách tool | Một phần | `read_only=True` chỉ là **nhãn**, chưa ép | ép chỉ đọc; allowlist theo lượt |
+| 15 | Người trong vòng lặp (agent) | **Thiếu** | `plan` có cổng, `agent` chưa | ghi quyết định của người vào `result.json` |
+| 16 | Đánh giá hành vi | **Thiếu** | chỉ có unit test | bộ 10–20 task có đáp án, đo tỉ lệ đúng |
+
+### 7.3. Đã xong trong đợt này
+
+| Việc | Commit |
+|---|---|
+| Xoay key, chặn vòng planner của PEAK | `08b8ddd` |
+| Cache completion + trace mỗi lời gọi | `4400909` |
+| Harness nền (loop, tool registry, sửa lời gọi) | `d6d81b0` |
+| Nối `main.py agent`, tool CDB, `conventions.py`, ghi chú khi cắt, P13/0-tệp | `16caf72` |
+
+### 7.4. Việc còn lại để thành harness hoàn chỉnh
+
+| Mã | Việc | Vì sao | Nghiệm thu | Công |
+|---|---|---|---|---|
+| **H1** | `--token-budget` cho `agent`, in dòng chi phí | lượt agent có thể tốn hơn `plan` mà không có trần | chạm trần → dừng, ghi `stopped=budget`; có số token trong output | 2h |
+| **H2** | Timeout mỗi tool + huỷ | một truy vấn SQLite chậm treo cả lượt | tool quá hạn → `ERROR: timeout`, vòng tiếp tục | 3h |
+| **H3** | `required` args + schema kết quả | tool thật có tham số tuỳ chọn; kết quả cần kiểm | khai báo `required`, thiếu khoá tuỳ chọn vẫn chạy | 4h |
+| **H4** | Nén quan sát theo ngữ nghĩa | 200 dòng JSON phình prompt, tốn token | tóm tắt: `n` dòng + 10 dòng mẫu + `GROUP BY` gợi ý; đo token giảm ≥ 30% | 1 ngày |
+| **H5** | Ép chính sách tool | `read_only` hiện chỉ là nhãn | tool ghi ngoài allowlist bị từ chối; test | 4h |
+| **H6** | Bộ đánh giá 10–20 task | chưa biết harness trả lời đúng bao nhiêu % | tập task + đáp án; báo cáo pass rate, số bước, token | 1–2 ngày |
+| **H7** | Trạng thái lượt chạy + resume | dừng giữa đường là mất | `state.json` ghi bước; chạy lại tiếp được | 1 ngày |
+| **H8** | Nhiều tool mỗi bước | đỡ vòng lặp, rẻ hơn | `{"tools":[...]}` chạy tuần tự, trace như cũ | 1 ngày |
+| **H9** | Chạy hàng loạt | săn nhiều giả thuyết | `agent --tasks-file f.jsonl`, có tổng kết | 1 ngày |
+
+Thứ tự đề nghị: **H1 → H2 → H4 → H6** (vận hành + đo), rồi H3, H5, H7–H9.
+
+### 7.5. Điều kiện tuyên bố "harness hoàn chỉnh"
+
+Tick đủ 8 dòng này thì mới gọi là xong:
+
+- [ ] Một lệnh trả lời một câu hỏi, có ≥1 lời gọi tool, có `final` (không phải chạm trần) ở ≥ 80% lượt chạy trên bộ đánh giá.
+- [ ] Mỗi lượt có trần token và trần thời gian **thực thi** (không chỉ khai báo).
+- [ ] Tool không thể vượt giới hạn kích thước/thời gian; tool ghi phải qua allowlist.
+- [ ] Cùng task + cùng cache → cùng transcript, cùng kết luận.
+- [ ] Trace đủ để trả lời "vì sao chậm / tốn / sai" mà không cần đọc lại mã.
+- [ ] Kết luận của agent là **advisory**: người đọc và ghi quyết định vào `result.json`.
+- [ ] Có bộ đánh giá hành vi, chạy trong CI, số liệu đưa vào báo cáo.
+- [ ] Không có hằng số nào của riêng một khách hàng nằm trong `harness/`.
+
+### 7.6. Chỉ số riêng cho harness (đọc từ trace)
+
+| Chỉ số | Cách đo | Đích |
+|---|---|---|
+| Số bước / lượt | `len(result.steps)` | ≤ 6 |
+| Tỉ lệ kết thúc bằng `final` | `stopped == "final"` | ≥ 80% |
+| Tỉ lệ phải sửa lời gọi | đếm `YOUR LAST REPLY WAS REJECTED` | ≤ 20% |
+| Token / lượt | `llm.total_tokens` | ≤ 20k |
+| Tỉ lệ cache hit | `llm.cache_hits / llm.calls` | ≥ 50% khi chạy lại |
+| Số lời gọi tool / lượt | trace `kind=tool` | 2–4 |
+
+## 8. Kế hoạch phát triển
 
 | Pha | Nội dung | Nghiệm thu | Thời lượng |
 |---|---|---|---|
@@ -192,11 +276,11 @@ Chi tiết lệnh và transcript: `HUONG-DAN-SU-DUNG.md` mục 7.
 | 1 | Chạy thật trên Splunk; đo và cắt token đọc schema | 4/4 kế hoạch chạy hết; `cost_verdict`; token giảm ≥ 40% | 2–3 tuần |
 | 2 | Act thật: truyền `live_checker`, CLI `act`, backlog cấp hunt, stakeholder 1 trang, gói IR | 3 `kind` gọi được từ CLI; escalate sinh đủ gói | 0,5–1 tuần |
 | 3 | `scope.yaml` + `max_duration` thành đầu vào thật | scope rỗng → "không áp dụng", không sinh 18 truy vấn | 1 tuần |
-| 4 | **M-LTH** đầu-cuối | **xong bản đầu** (2026-11-23): 6 bước, 16k token, kết luận đọc được, có transcript + trace; còn thiếu tool cho web/auth/DNS riêng và kiểm kết luận | còn 1 tuần |
+| 4 | **M-LTH** và hoàn chỉnh harness | bản đầu đã chạy (mục 4.5); phần còn lại theo mã H1–H9 ở mục 7.4, tuyên bố xong khi tick đủ 8 dòng ở 7.5 | 1–1,5 tuần |
 | 5 | Baseline hunting | lệch cấy vào dữ liệu thử được phát hiện | 1–1,5 tuần |
 | 6 | Vòng tri thức: ghi quyết định của người, đo tỉ lệ chấp nhận gợi ý | báo cáo tháng, không cần LLM tổng hợp | 2 tuần |
 
-## 8. Chỉ số theo dõi
+## 9. Chỉ số theo dõi
 
 | Chỉ số | Hiện tại | Đích |
 |---|---|---|
@@ -209,7 +293,7 @@ Chi tiết lệnh và transcript: `HUONG-DAN-SU-DUNG.md` mục 7.
 | Kết quả thiếu người duyệt bị chặn | 100% | 100% |
 | Hunt có kết luận cuối do người ghi | chưa đo | 100% |
 
-## 9. Sổ rủi ro
+## 10. Sổ rủi ro
 
 | Rủi ro | Mức | Xử lý |
 |---|---|---|
@@ -220,7 +304,7 @@ Chi tiết lệnh và transcript: `HUONG-DAN-SU-DUNG.md` mục 7.
 | Cổng duyệt chỉ là hình thức | Cao | chấm mù bởi 2 chuyên gia; đo ở Pha 6 |
 | Chi phí LLM khi thêm M-LTH | Trung bình | trần token cứng, cache, lọc ứng viên trước |
 
-## 10. Nhật ký quyết định và câu hỏi mở
+## 11. Nhật ký quyết định và câu hỏi mở
 
 Đã chốt: không chạy PoC / không kết nối SIEM; lõi tất định, LLM chỉ gợi ý; PEAK Assistant là tham khảo có nhãn; ba bảo đảm là điều kiện không thương lượng.
 
@@ -232,7 +316,7 @@ Câu hỏi mở:
 4. Có cần ký số kết quả khi đội Execute là bên thứ ba?
 5. Thời hạn lưu `backlog/` và dữ liệu kết quả?
 
-## 11. Ảnh cần chụp cho bản in
+## 12. Ảnh cần chụp cho bản in
 
 | Mã | Nội dung | Lấy từ |
 |---|---|---|

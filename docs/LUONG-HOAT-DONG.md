@@ -95,6 +95,8 @@ flowchart TD
 | 9 | Trace tool/step/final | `harness/loop.py::Harness._trace` |
 | 10 | Ghi bằng chứng | `agent_cli.py::_transcript` → `transcript.md`, `result.json` |
 
+Mức hoàn chỉnh của luồng này và các việc còn lại: xem `BAO-CAO-TONG-HOP.md` mục 7 (bảng H1–H9, điều kiện tuyên bố xong).
+
 **Hình 2. Luồng C.**
 
 ```mermaid
