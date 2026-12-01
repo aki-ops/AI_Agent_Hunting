@@ -92,6 +92,7 @@ flowchart TD
 | 6 | Ghép prompt (kèm "bước n/N") | `harness/loop.py::Harness._prompt` |
 | 7 | Kiểm một bước JSON | `harness/loop.py::Harness._parse` |
 | 8 | Chạy tool có trần thời gian, lỗi/timeout thành quan sát | `harness/loop.py::Harness._call_tool`, `_run_tool` |
+| 8b | Nén kết quả theo cấu trúc | `harness/loop.py::compact` (list dài → `_count` + `_sample`) |
 | 9 | Trace tool/step/final | `harness/loop.py::Harness._trace` |
 | 10 | Ghi bằng chứng | `agent_cli.py::_transcript` → `transcript.md`, `result.json` |
 

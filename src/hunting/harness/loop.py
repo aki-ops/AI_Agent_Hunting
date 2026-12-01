@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 MAX_OBSERVATION_CHARS = 2000
+MAX_SAMPLE_ROWS = 10  # long lists are shown by count + a sample, not by dumping every element
 
 
 @dataclass(frozen=True)
@@ -77,6 +78,32 @@ Rules
 - If a tool answers ERROR, adapt: change the arguments or explain the limit in your final answer.
 - Stop with "final" as soon as you can answer. Never invent values a tool did not return.
 """
+
+
+def compact(value: Any, *, sample_rows: int = MAX_SAMPLE_ROWS, depth: int = 0) -> tuple[Any, int]:
+    """Shrink a tool result by structure, not by cutting the text.
+
+    A list longer than ``sample_rows`` becomes ``{"_count": n, "_sample": [...first sample_rows]}`` and the dropped
+    count is returned, so the model is told how much it is not seeing (and can narrow the filter) instead of reading a
+    truncated JSON blob that looks complete. Scalars and short lists are kept as they are.
+    """
+    if depth > 3:  # a self-referential structure cannot eat the prompt
+        return str(value)[:200], 0
+    if isinstance(value, dict):
+        out: dict[str, Any] = {}
+        dropped = 0
+        for key, item in value.items():
+            compacted, gone = compact(item, sample_rows=sample_rows, depth=depth + 1)
+            out[key] = compacted
+            dropped += gone
+        return out, dropped
+    if isinstance(value, (list, tuple)):
+        if len(value) > sample_rows:
+            kept = [compact(item, sample_rows=sample_rows, depth=depth + 1)[0] for item in value[:sample_rows]]
+            return {"_count": len(value), "_sample": kept}, len(value) - sample_rows
+        items = [compact(item, sample_rows=sample_rows, depth=depth + 1)[0] for item in value]
+        return items, 0
+    return value, 0
 
 
 class HarnessError(ValueError):
@@ -143,6 +170,7 @@ class Harness:
         trace_file: str | Path | None = None,
         max_observation_chars: int = MAX_OBSERVATION_CHARS,
         tool_timeout_s: float = 60.0,
+        sample_rows: int = MAX_SAMPLE_ROWS,
         budget_error: type[BaseException] | None = None,
     ) -> None:
         self.llm = llm
@@ -153,6 +181,7 @@ class Harness:
         self.trace_file = Path(trace_file) if trace_file else None
         self.max_observation_chars = max_observation_chars
         self.tool_timeout_s = tool_timeout_s
+        self.sample_rows = max(1, sample_rows)
         # The harness does not import the LLM layer, so the caller names the exception that means "spent budget";
         # it then stops as "budget" instead of the generic "llm_error".
         self.budget_error = budget_error
@@ -239,16 +268,22 @@ class Harness:
             return
         started = time.monotonic()
         value, error = self._call_tool(tool, step.args)
+        omitted = 0
         if error:
             step.observation = error
             step.error = error
+        elif isinstance(value, str):
+            step.observation = value
         else:
-            step.observation = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)
+            compacted, omitted = compact(value, sample_rows=self.sample_rows)
+            step.observation = json.dumps(compacted, ensure_ascii=False, default=str)
+            if omitted:
+                step.observation += f"\n…({omitted} item(s) omitted; narrow the filter to see them)"
         if len(step.observation) > self.max_observation_chars:
             step.observation = step.observation[: self.max_observation_chars] + " …(truncated)"
         self._trace({"kind": "tool", "tool": step.tool, "args": step.args, "ok": not step.error,
                      "latency_ms": round((time.monotonic() - started) * 1000, 1),
-                     "observation_chars": len(step.observation), "error": step.error})
+                     "observation_chars": len(step.observation), "items_omitted": omitted, "error": step.error})
 
     def _trace(self, record: dict[str, Any]) -> None:
         if self.trace_file is None:

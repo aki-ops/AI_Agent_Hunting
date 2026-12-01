@@ -30,6 +30,7 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--max-steps", type=int, default=6, help="tool/final steps allowed [default: 6]")
     p.add_argument("--token-budget", type=int, default=0, help="max LLM tokens for the whole run; 0 = unlimited")
     p.add_argument("--tool-timeout", type=float, default=60.0, help="seconds allowed per tool call [default: 60]")
+    p.add_argument("--sample-rows", type=int, default=10, help="rows of a long tool result shown to the model [default: 10]")
     p.add_argument("--env", default=".env", help="env file with LLM_ENDPOINT, LLM_API_KEY, LLM_MODEL")
     p.add_argument("--model", help="override LLM_MODEL from the env file")
     p.add_argument("--redact", action="store_true", help="mask host/user/IP before they leave for the model")
@@ -82,7 +83,7 @@ def main(argv: list[str] | None = None) -> int:
     METER.begin(args.token_budget or None)
     harness = Harness(
         llm, telemetry_tools(adapter), max_steps=args.max_steps, trace_file=args.trace,
-        tool_timeout_s=args.tool_timeout, budget_error=TokenBudgetExceeded,
+        tool_timeout_s=args.tool_timeout, sample_rows=args.sample_rows, budget_error=TokenBudgetExceeded,
     )
     try:
         result = harness.run(args.task)

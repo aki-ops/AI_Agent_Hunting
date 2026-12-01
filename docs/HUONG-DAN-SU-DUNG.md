@@ -131,6 +131,7 @@ Kỳ vọng: `20 rules, 0 FAIL`. WARN là ghi chú chất lượng, không phả
 | `--max-steps` | 6 | số bước; bước cuối phải là `final` |
 | `--token-budget` | 0 (không trần) | chạm trần → `stopped=budget` (trần được kiểm **trước** mỗi lời gọi, nên một lời gọi có thể vượt) |
 | `--tool-timeout` | 60 | giây mỗi lời gọi tool; quá hạn → `ERROR: timeout`, vòng vẫn tiếp |
+| `--sample-rows` | 10 | kết quả dài được nén thành `_count` + `_sample` thay vì cắt ký tự |
 | `--redact` | tắt | che host/user/IP trước khi gửi model |
 | `--trace` | `artifacts/traces/agent.jsonl` | trace từng bước và từng lời gọi tool |
 | `--out` | `artifacts/agent/<thời gian>` | nơi ghi `transcript.md` + `result.json` |
@@ -194,6 +195,7 @@ Dữ liệu: `data/botsv1_eval.sqlite` (git-ignored). Dựng lại bằng `scrip
 | `agent` dừng với `max_steps` | model chưa kịp kết luận | tăng `--max-steps`; prompt đã nhắc "bước cuối phải là final" |
 | `agent` dừng với `budget` | `--token-budget` quá nhỏ so với một lời gọi | tăng trần (một lời gọi cỡ 1–2k token) |
 | Tool báo `ERROR: timeout` | truy vấn chậm hơn `--tool-timeout` | tăng thời gian hoặc thu hẹp `where`/`limit`; lưu ý truy vấn cũ có thể vẫn đang chạy |
+| Câu trả lời chỉ nói về 10 dòng đầu | quan sát đã bị nén (`_count` + `_sample`) | bình thường; tăng `--sample-rows` nếu cần xem nhiều hơn, hoặc bảo model thu hẹp `where` |
 | `agent` báo `query failed: no such column` | model dùng cột không tồn tại | xem `describe_data` trong transcript; bộ nhớ cache có thể giữ câu trả lời cũ |
 
 ## 10. Chạy test và đọc kết quả mẫu

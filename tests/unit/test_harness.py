@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from hunting.harness import Harness, HarnessError, Tool, ToolRegistry
+from hunting.harness import Harness, HarnessError, Tool, ToolRegistry, compact
 
 
 class Scripted:
@@ -127,6 +127,39 @@ def test_every_step_and_tool_call_is_traced(tmp_path: Path):
     assert kinds == ["tool", "step", "final"]
     assert rows[0]["tool"] == "now" and rows[0]["ok"] is True and "latency_ms" in rows[0]
     assert all(r["agent"] == "harness" for r in rows)
+
+
+def test_a_long_list_is_replaced_by_a_count_and_a_sample():
+    payload = {"rows": 200, "columns": ["timestamp", "image"],
+               "events": [{"timestamp": f"2016-08-10T21:{i:02d}:00Z", "image": "powershell.exe", "cmdline": "x" * 40}
+                          for i in range(200)]}
+    compacted, omitted = compact(payload, sample_rows=10)
+    assert compacted["rows"] == 200 and compacted["columns"] == ["timestamp", "image"]
+    assert compacted["events"]["_count"] == 200 and len(compacted["events"]["_sample"]) == 10
+    assert omitted == 190
+
+
+def test_compaction_cuts_the_observation_at_least_thirty_percent():
+    rows = [{"timestamp": f"2016-08-10T21:{i:02d}:00Z", "host": "splunk-02", "user": "bob",
+             "image": "powershell.exe", "cmdline": "powershell -enc " + "A" * 60} for i in range(200)]
+    raw = len(json.dumps({"rows": 200, "columns": list(rows[0]), "events": rows}, ensure_ascii=False))
+    compacted, _ = compact({"rows": 200, "columns": list(rows[0]), "events": rows}, sample_rows=10)
+    small = len(json.dumps(compacted, ensure_ascii=False))
+    assert small < raw * 0.7, f"compaction saved only {(1 - small / raw) * 100:.0f}%"
+
+
+def test_short_payloads_are_left_alone():
+    payload = {"rows": 2, "events": [{"a": 1}, {"a": 2}]}
+    assert compact(payload, sample_rows=10) == (payload, 0)
+
+
+def test_a_tool_result_is_compacted_and_says_what_it_hid():
+    rows = [{"n": i} for i in range(50)]
+    llm = Scripted('{"thought": "a", "tool": "many", "args": {}}', '{"thought": "b", "final": "ok"}')
+    result = Harness(llm, [Tool("many", "Many rows.", {}, lambda args: {"rows": 50, "events": rows})],
+                     sample_rows=5).run("task")
+    obs = result.steps[0].observation
+    assert '"_count": 50' in obs and "45 item(s) omitted" in obs
 
 
 def test_a_slow_tool_times_out_and_the_loop_continues():
