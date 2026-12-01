@@ -758,6 +758,33 @@ class CdbAdapter:
         )
         return [(str(h), int(n)) for h, n in cur.fetchall()]
 
+    _AGENT_COLUMNS = (
+        "timestamp", "native_type", "event_id", "host", "user", "image", "cmdline", "domain", "file_path",
+        "action", "status",
+    )
+    _WHERE_BAD = (";", "--", "/*")
+
+    def select_rows(self, where: str = "1=1", limit: int = 50) -> list[dict[str, Any]]:
+        """Read-only rows for the agent's query tool.
+
+        ``where`` comes from an LLM, so the statement is built here (never passed in whole) and a second statement
+        cannot be smuggled in. ``limit`` is clamped, so one call cannot pull the table into a prompt.
+        """
+        clause = str(where or "1=1").strip() or "1=1"
+        for bad in self._WHERE_BAD:
+            if bad in clause:
+                raise ValueError(f"where clause may not contain {bad!r}: {clause[:80]}")
+        rows = max(1, min(int(limit or 50), 200))
+        sql = (
+            f"SELECT {', '.join(self._AGENT_COLUMNS)} FROM events WHERE {clause} "
+            "ORDER BY timestamp LIMIT ?"
+        )
+        try:
+            cur = self._conn.execute(sql, (rows,))
+        except sqlite3.Error as exc:
+            raise ValueError(f"query failed: {exc}") from exc
+        return [dict(row) for row in cur.fetchall()]
+
     def describe_data(self) -> str:
         """Markdown description of the telemetry this adapter can search.
 

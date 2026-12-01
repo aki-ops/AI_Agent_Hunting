@@ -23,6 +23,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 from hunting.plan.catalog import CATALOG
+from hunting.plan.conventions import SHELL_PROCESSES
 from hunting.plan.digest import stamp
 from hunting.plan.runbook import build_runbook
 from hunting.plan.safety import check_spl, coverage_probe, spl_literal
@@ -34,7 +35,7 @@ Decision = Literal[
 MAX_SAMPLE = 25
 _IP = re.compile(r"^\d{1,3}(?:\.\d{1,3}){3}$")
 _HOSTLIKE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-]{0,99}$")
-_SHELLS = ("cmd.exe", "powershell.exe", "pwsh.exe", "sh", "bash", "dash", "zsh", "curl", "wget", "whoami", "nc", "ncat", "certutil.exe", "mshta.exe")
+_SHELLS = SHELL_PROCESSES
 
 
 class StageVerdict(BaseModel):

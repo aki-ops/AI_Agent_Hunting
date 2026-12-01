@@ -9,6 +9,7 @@ from __future__ import annotations
 import re
 
 from hunting.plan.catalog import PLACEHOLDERS
+from hunting.plan.conventions import SUBSTRING_FIELDS
 
 MAX_LEN = 1500
 MAX_SEGMENTS = 10
@@ -71,7 +72,7 @@ def _scan(text: str) -> tuple[list[str], list[str]]:
     return segments, list(dict.fromkeys(errors))
 
 
-_SUBSTRING_FIELDS = ("uri_query", "uri_path", "url", "http_user_agent", "http_referrer", "process", "_raw")
+_SUBSTRING_FIELDS = SUBSTRING_FIELDS
 _FRAGMENT = re.compile(
     r'(?P<head>(?<![A-Za-z_])(?:' + "|".join(_SUBSTRING_FIELDS) + r')\s*=\s*)"(?P<val>[^"*]+)"'
 )

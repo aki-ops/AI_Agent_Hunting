@@ -8,7 +8,7 @@ Mọi đường dẫn tính từ thư mục gốc kho. Định dạng `tệp::h�
 |---|---|---|
 | **A. Prepare-only** (hướng chính) | `main.py plan \| bind \| verify \| check \| schema` | Từ CVE/PoC công khai ra kế hoạch săn, giao cho đội khác chạy |
 | **B. Lab trên BOTS v1** (nhánh phụ) | `main.py --poc …` | Thử cục bộ trên SQLite công khai: PoC → Execute → khuyến nghị |
-| **C. Harness nền** | API `hunting.harness` | Cho model tự dẫn dắt qua tool (nền của M-LTH) |
+| **C. M-LTH** | `main.py agent --task …` (API: `hunting.harness`) | Cho model tự dẫn dắt qua tool chỉ đọc trên CDB |
 
 **Hình 1. Luồng A.**
 
@@ -80,18 +80,35 @@ flowchart TD
 | 7 | Act | `src/hunting/act/act.py::commit_act` → `validate_spl`, `append_backlog`, `export_stakeholder` |
 | 8 | Báo cáo | `src/hunting/report.py::render_recommendation`, `render_summary` |
 
-## 4. Luồng C — harness nền
+## 4. Luồng C — M-LTH (harness đã nối)
 
-| Việc | Mã |
-|---|---|
-| Đăng ký tool, in spec cho prompt | `src/hunting/harness/loop.py::Tool`, `ToolRegistry.spec` |
-| Vòng lặp có chặn | `harness/loop.py::Harness.run` |
-| Ghép prompt từ transcript | `harness/loop.py::Harness._prompt` |
-| Kiểm một bước JSON | `harness/loop.py::Harness._parse` (tên tool, đủ/thừa arg, `final`) |
-| Chạy tool, biến lỗi thành quan sát | `harness/loop.py::Harness._run_tool` |
-| Trace tool/step/final | `harness/loop.py::Harness._trace` |
+| # | Bước | Mã |
+|---|---|---|
+| 1 | Lệnh `agent` | `main.py` → `src/hunting/cli.py::main` → `src/hunting/agent_cli.py::main` |
+| 2 | Mở CDB, dựng LLM (+`--redact`) | `agent_cli.py::main` → `src/hunting/adapters/cdb_adapter.py::CdbAdapter`, `llm.py::build_llm` |
+| 3 | Gắn tool | `agent_cli.py::main` → `src/hunting/tools.py::telemetry_tools` (`describe_data`, `query_events`) |
+| 4 | Đọc dữ liệu chỉ đọc | `cdb_adapter.py::select_rows` (tự dựng SELECT, chặn `;`, kẹp `limit` ≤ 200) |
+| 5 | Vòng lặp có chặn | `src/hunting/harness/loop.py::Harness.run` |
+| 6 | Ghép prompt (kèm "bước n/N") | `harness/loop.py::Harness._prompt` |
+| 7 | Kiểm một bước JSON | `harness/loop.py::Harness._parse` |
+| 8 | Chạy tool, lỗi thành quan sát | `harness/loop.py::Harness._run_tool` |
+| 9 | Trace tool/step/final | `harness/loop.py::Harness._trace` |
+| 10 | Ghi bằng chứng | `agent_cli.py::_transcript` → `transcript.md`, `result.json` |
 
-Kết quả: `HarnessResult` (answer, stopped, steps) — `to_dict()` để ghi ra tệp.
+**Hình 2. Luồng C.**
+
+```mermaid
+flowchart TD
+    A["main.py agent --task"] --> B["agent_cli: CdbAdapter + build_llm"]
+    B --> C["tools.telemetry_tools"]
+    C --> D["Harness.run: prompt + N bước"]
+    D --> E{"bước JSON?"}
+    E -->|"tool"| F["select_rows: SELECT chỉ đọc"]
+    F -->|"observation"| D
+    E -->|"final"| G["transcript.md + result.json"]
+    E -->|"sai"| H["gửi lại kèm lỗi ≤2 lần"]
+    H --> D
+```
 
 ## 5. Tầng LLM dùng chung
 
@@ -125,8 +142,10 @@ Kết quả: `HarnessResult` (answer, stopped, steps) — `to_dict()` để ghi 
 | `src/hunting/cli.py` | CLI pipeline lab + chuyển nhánh; bật UTF-8 cho console |
 | `src/hunting/plan_cli.py` | CLI Prepare-only (`_plan`, `_bind`, `_verify`, `_check`) |
 | `src/hunting/intel/` | `http.py` (tải an toàn), `sources.py` (NVD/GitHub), `extract.py` (dấu vết), `gather.py` (thu + digest), `models.py` |
-| `src/hunting/plan/` | `core.py` (lõi), `build.py` (ghép + LLM), `safety.py` (kiểm SPL), `verify.py` (quyết định), `runbook.py`, `conformance.py`, `digest.py`, `render.py` (bind), `files.py` (ghi), `language.py`, `schema.py` (hợp đồng), `catalog.py` (nguồn/placeholder), `catalog*.py` |
+| `src/hunting/plan/` | `core.py` (lõi), `build.py` (ghép + LLM), `safety.py` (kiểm SPL), `verify.py` (quyết định), `runbook.py`, `conformance.py`, `digest.py`, `render.py` (bind), `files.py` (ghi), `language.py`, `schema.py` (hợp đồng), `catalog.py` (nguồn/placeholder), `conventions.py` (**một nguồn từ vựng**) |
 | `src/hunting/harness/` | `loop.py` (Tool, ToolRegistry, Harness) |
+| `src/hunting/tools.py` | tool đọc CDB: `describe_data`, `query_events` |
+| `src/hunting/agent_cli.py` | lệnh `agent`: harness + tool + transcript |
 | `src/hunting/llm.py` | tầng LLM dùng chung + cache + trace + đếm token |
 | `src/hunting/prepare.py` | cầu nối PEAK Assistant, cache Prepare, chặn vòng planner |
 | `src/hunting/peak.py` | cổng quy trình PEAK cũ (Prepare/Refine/IR) cho pipeline lab |
@@ -156,9 +175,12 @@ Kết quả: `HarnessResult` (answer, stopped, steps) — `to_dict()` để ghi 
 | Đổi prompt/giới hạn gợi ý | `plan/build.py::PLANNER_SYSTEM`, `PLANNER_PROMPT`, `MAX_SUGGESTED_STAGES/QUERIES` |
 | Đổi thứ tự ưu tiên quyết định | `plan/verify.py::verify` |
 | Thêm quy tắc quy trình | `plan/conformance.py::STANDARD` + hàm kiểm tương ứng |
-| Đổi bước runbook / câu hỏi cổng người | `plan/runbook.py::build_runbook`, `_GATE_QUESTION` |
+| Đổi bước runbook | `plan/runbook.py::build_runbook` (câu hỏi cổng: `plan/conventions.py: GATE_QUESTIONS`) |
 | Đổi hợp đồng dữ liệu | `plan/schema.py` (nhớ `main.py schema`) |
 | Đổi hợp đồng harness với model | `harness/loop.py::SYSTEM`, `Harness._parse` |
+| Thêm nguồn dữ liệu / loại dấu vết / mức ý nghĩa | `plan/schema.py` (Literal) — các tuple ở `plan/conventions.py` tự theo; nhớ thêm mục vào `plan/catalog.py` |
+| Thêm tool cho agent | `src/hunting/tools.py::telemetry_tools` (hoặc truyền danh sách khác vào `Harness`) |
+| Đổi câu hỏi cổng người | `plan/conventions.py::GATE_QUESTIONS` |
 | Đổi cách chịu lỗi LLM | `llm.py::RETRY_DELAYS`, `_KEY_ERROR_MARKERS`, `PeakLlm.rotate_key/switch_model` |
 | Đổi định dạng trace | `llm.py::PeakLlm._trace`, `harness/loop.py::Harness._trace` |
 | Đổi luật khuyến nghị (lab) | `recommend.py::decide`, `_options` |

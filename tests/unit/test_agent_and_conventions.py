@@ -1,0 +1,167 @@
+"""One vocabulary, capped values that say they were capped, and the agent command that finally uses the harness."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from hunting.adapters.cdb_adapter import CdbAdapter
+from hunting.harness import Tool
+from hunting.intel import CveInfo, Indicator, IntelBundle
+from hunting.plan import catalog
+from hunting.plan.conventions import (
+    CORE_STAGE_IDS,
+    DATA_SOURCES,
+    GATE_QUESTIONS,
+    OBSERVABLE_KINDS,
+    SIGNIFICANCES,
+    vocabulary_problems,
+)
+from hunting.plan.core import build_core
+from hunting.tools import telemetry_tools
+
+
+def _bundle(indicators=(), description="Apache Log4j2 JNDI features.", affected=("apache:log4j >=2.0.1",)) -> IntelBundle:
+    return IntelBundle(
+        query="CVE-2099-0001",
+        cves=[CveInfo(cve_id="CVE-2099-0001", description=description, affected=list(affected))],
+        indicators=list(indicators),
+    )
+
+
+# ------------------------------------------------------------------ 1. one place for the vocabulary
+
+
+def test_the_vocabularies_are_in_step():
+    assert vocabulary_problems() == []
+    assert set(GATE_QUESTIONS) == set(SIGNIFICANCES)
+
+
+def test_the_catalog_covers_exactly_the_contract_sources():
+    assert set(catalog.CATALOG) == set(DATA_SOURCES)
+    assert catalog.PLACEHOLDERS == {str(v["placeholder"]) for v in catalog.CATALOG.values()}
+
+
+def test_conformance_reads_the_core_stage_ids_from_the_same_place():
+    from hunting.plan import conformance
+
+    source = Path(conformance.__file__).read_text(encoding="utf-8")
+    assert "CORE_STAGE_IDS" in source and '"S1", "S2", "S3"' not in source
+    assert CORE_STAGE_IDS == ("S1", "S2", "S3")
+
+
+def test_observable_kinds_and_sources_are_not_re_typed_elsewhere():
+    """Adding a source to schema.DataSource must not need a second edit in safety/catalog."""
+    from hunting.plan import safety
+
+    assert safety.SUBSTRING_FIELDS == ("uri_query", "uri_path", "url", "http_user_agent", "http_referrer", "process", "_raw")
+    assert "app" in DATA_SOURCES and "log_message" in OBSERVABLE_KINDS
+
+
+# ------------------------------------------------------------------ 2. a cap says that it capped
+
+
+def test_capping_literals_is_noted():
+    uas = [Indicator("user_agent", f"scan-tool-{i}/1.0") for i in range(9)]
+    core = build_core(_bundle(indicators=uas), 200)
+    assert any("MAX_LITERALS" in n for n in core.notes), "the plan silently dropped user agents"
+
+
+def test_capping_commands_is_noted():
+    cmds = [Indicator("command", cmd) for cmd in
+            ("curl -s a", "wget b", "nc -e c", "bash -i d", "python -c e", "perl -e f")]
+    core = build_core(_bundle(indicators=cmds), 200)
+    assert any("command/process: dùng 4/" in n for n in core.notes)
+
+
+def test_no_note_when_nothing_was_cut():
+    core = build_core(_bundle(indicators=(Indicator("user_agent", "only-one-scanner/2.0"),)), 200)
+    assert not any("MAX_LITERALS" in n for n in core.notes)
+
+
+# ------------------------------------------------------------------ 3. the adapter's read-only path
+
+
+@pytest.fixture()
+def adapter(tmp_path: Path) -> CdbAdapter:
+    db = CdbAdapter(str(tmp_path / "cdb.sqlite"))
+    db.insert_events([
+        {"timestamp": "2016-08-10T21:36:00Z", "native_type": "process", "event_id": "1", "host": "ws01",
+         "user": "bob", "image": "powershell.exe", "cmdline": "powershell -enc AAA"},
+        {"timestamp": "2016-08-10T21:37:00Z", "native_type": "process", "event_id": "1", "host": "ws01",
+         "user": "bob", "image": "cmd.exe", "cmdline": "cmd /c whoami"},
+    ])
+    return db
+
+
+def test_select_rows_returns_dicts_and_clamps(adapter: CdbAdapter):
+    rows = adapter.select_rows("image = 'powershell.exe'", 1)
+    assert len(rows) == 1 and rows[0]["image"] == "powershell.exe"
+    assert len(adapter.select_rows("1=1", 999)) == 2  # clamped, and the table only holds two rows
+
+
+def test_select_rows_refuses_a_second_statement(adapter: CdbAdapter):
+    with pytest.raises(ValueError, match="may not contain"):
+        adapter.select_rows("1=1; DROP TABLE events", 10)
+
+
+def test_select_rows_reports_a_bad_clause_as_a_value_error(adapter: CdbAdapter):
+    with pytest.raises(ValueError, match="query failed"):
+        adapter.select_rows("no_such_column = 1", 10)
+
+
+# ------------------------------------------------------------------ 4. tools and the wired command
+
+
+def test_the_tools_describe_before_querying(adapter: CdbAdapter):
+    tools = {t.name: t for t in telemetry_tools(adapter)}
+    assert list(tools) == ["describe_data", "query_events"]
+    assert "process" in tools["describe_data"].run({})
+    out = tools["query_events"].run({"where": "1=1", "limit": 5})
+    assert out["rows"] == 2 and "empty means no row matched" in out["note"]
+
+
+def test_the_agent_command_runs_the_harness_and_writes_a_transcript(adapter, tmp_path: Path, monkeypatch):
+    from hunting import agent_cli
+
+    replies = [
+        '{"thought": "see what is available", "tool": "describe_data", "args": {}}',
+        '{"thought": "look for the encoded command", "tool": "query_events", "args": {"where": "image = \'powershell.exe\'", "limit": 10}}',
+        '{"thought": "done", "final": "Yes: one encoded PowerShell run from ws01."}',
+    ]
+
+    class Scripted:
+        def __init__(self):
+            self.calls = 0
+            self.total_tokens = 0
+            self.settings = type("S", (), {"model": "scripted"})()
+
+        def __call__(self, prompt, *a, **k):
+            reply = replies[self.calls]
+            self.calls += 1
+            return reply
+
+    monkeypatch.setattr(agent_cli, "build_llm", lambda *a, **k: Scripted())
+    monkeypatch.setattr(agent_cli, "CdbAdapter", lambda path: adapter)
+    db = tmp_path / "x.sqlite"
+    db.write_bytes(b"")  # the command checks that the file exists before opening it
+    out = tmp_path / "run"
+    code = agent_cli.main(["--task", "was ws01 hit?", "--db", str(db), "--out", str(out)])
+    assert code == 0
+    transcript = (out / "transcript.md").read_text(encoding="utf-8")
+    assert "Yes: one encoded PowerShell" in transcript
+    assert "tool `query_events`" in transcript
+    payload = json.loads((out / "result.json").read_text(encoding="utf-8"))
+    assert payload["stopped"] == "final" and len(payload["steps"]) == 3
+
+
+def test_the_agent_command_needs_a_database(tmp_path: Path):
+    from hunting import agent_cli
+
+    assert agent_cli.main(["--task", "x", "--db", str(tmp_path / "missing.sqlite")]) == 2
+
+
+def test_a_tool_is_read_only_by_default_and_the_flag_is_kept(adapter: CdbAdapter):
+    tools = telemetry_tools(adapter)
+    assert all(isinstance(t, Tool) and t.read_only for t in tools)

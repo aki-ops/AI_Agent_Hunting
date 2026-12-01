@@ -201,6 +201,8 @@ def _values(bundle: IntelBundle, kind: str, notes: list[str]) -> list[str]:
             continue
         if value not in out:
             out.append(value)
+    if len(out) > MAX_LITERALS:  # a silent cap hides coverage that the PoC actually contained
+        notes.append(f"{kind}: dùng {MAX_LITERALS}/{len(out)} giá trị, phần còn lại bị cắt ở trần MAX_LITERALS")
     return out[:MAX_LITERALS]
 
 
@@ -209,7 +211,7 @@ def _any_of(field_name: str, values: list[str], *, substring: bool = True) -> st
     return terms[0] if len(terms) == 1 else "(" + " OR ".join(terms) + ")"
 
 
-def _child_processes(bundle: IntelBundle) -> list[str]:
+def _child_processes(bundle: IntelBundle, notes: list[str] | None = None) -> list[str]:
     found: list[str] = []
     for item in sorted((i for i in bundle.indicators if i.kind in ("command", "process")), key=lambda i: (-i.count, i.value)):
         tokens = item.value.strip().split()
@@ -221,6 +223,8 @@ def _child_processes(bundle: IntelBundle) -> list[str]:
     for name in DEFAULT_CHILDREN:
         if name not in found:
             found.append(name)
+    if notes is not None and len(found) > 14:
+        notes.append(f"tiến trình con: dùng 14/{len(found)} tên, phần còn lại bị cắt (danh sách tên quen thuộc)")
     return found[:14]
 
 
@@ -236,7 +240,11 @@ def build_core(bundle: IntelBundle, max_rows: int) -> CoreResult:
     params = _values(bundle, "http_param", notes)
     headers = _values(bundle, "http_header", notes)
     patterns = list(dict.fromkeys([*uri_patterns, *params, *headers, *payload_paths]))[:MAX_LITERALS]
-    commands = [i.value for i in sorted((i for i in bundle.indicators if i.kind in ("command", "process")), key=lambda i: (-i.count, i.value))][:4]
+    all_commands = [i.value for i in sorted((i for i in bundle.indicators if i.kind in ("command", "process")),
+                                            key=lambda i: (-i.count, i.value))]
+    commands = all_commands[:4]
+    if len(all_commands) > 4:
+        notes.append(f"command/process: dùng 4/{len(all_commands)} giá trị, phần còn lại bị cắt (giữ 4 lệnh nhiều lần nhất)")
     oast = _values(bundle, "oast_domain", notes)
     oast = [d for d in oast if not any(d != o and d.endswith("." + o) for o in oast)]  # www.x.cn adds nothing over x.cn
     names = [n for n in _values(bundle, "file_name", notes) if n not in oast]  # interact.sh is a domain, not a dropped file
@@ -257,6 +265,14 @@ def build_core(bundle: IntelBundle, max_rows: int) -> CoreResult:
         dropped = [*dropped, *unclassified]
     res.parent_label, res.parent_names = parent_family(bundle)
 
+    # Repositories whose metadata was read but whose files were not (GitHub quota, transient failure) leave the core
+    # with process searches only. Say that, so a small plan is not mistaken for a precise one.
+    if bundle.repos and not any(r.files for r in bundle.repos):
+        res.manual_todo.append(
+            "Không đọc được tệp nào của PoC (thường do hạn mức GitHub): lõi chỉ còn truy vấn tiến trình suy ra từ tên "
+            "sản phẩm trong CVE, KHÔNG có dấu vết HTTP/payload. Đặt GITHUB_TOKEN rồi chạy lại để có kế hoạch đầy đủ."
+        )
+
     def make(stage_id: str, n: int, purpose: str, source: str, spl: str, fields: list[str], benign: str) -> Query | None:
         norm, errors, _ = check_spl(spl)
         problem = parent_process_problem(norm, source) if norm else None
@@ -264,9 +280,14 @@ def build_core(bundle: IntelBundle, max_rows: int) -> CoreResult:
             notes.append(f"{stage_id}-Q{n}: lõi tất định tự loại một truy vấn ({'; '.join(errors) or problem})")
             return None
         literals = quoted_literals(norm)
+        is_grounded = any(grounded(x, bundle) for x in literals) if literals else None
+        # A process search whose only literals are process names comes from the product-family table, not from the
+        # PoC text, so it is exempt from "must quote the intel" (same exemption the conformance rule describes).
+        if is_grounded is False and source == "endpoint" and "parent_process_name" in norm:
+            is_grounded = None
         return Query(query_id=f"{stage_id}-Q{n}", purpose=purpose, data_source=source, spl=norm,  # type: ignore[arg-type]
                      expected_fields=fields, benign_notes=benign, role="detect", origin="core",
-                     grounded=any(grounded(x, bundle) for x in literals) if literals else None)
+                     grounded=is_grounded)
 
     def push(bucket: list[Query], sid: str, *args: object) -> None:
         query = make(sid, len(bucket) + 1, *args)  # type: ignore[arg-type]
@@ -315,7 +336,7 @@ def build_core(bundle: IntelBundle, max_rows: int) -> CoreResult:
                        ["dest", "user", "file_path", "file_name", "count"], "Quản trị viên hoặc bản cài đặt hợp lệ tạo tệp trùng tên.")
     if res.parent_names:
         parents = ",".join(f'"{p}"' for p in res.parent_names)
-        children = ",".join(f'"{c}"' for c in _child_processes(bundle))
+        children = ",".join(f'"{c}"' for c in _child_processes(bundle, notes))
         push(s3, "S3", f"Tiến trình con bất thường của dịch vụ bị tấn công ({res.parent_label})", "endpoint",
                        f"search index={{{{INDEX_ENDPOINT}}}} parent_process_name IN ({parents}) process_name IN ({children}) "
                        "| stats count min(_time) as first_seen max(_time) as last_seen by dest, user, parent_process_name, process_name, process",

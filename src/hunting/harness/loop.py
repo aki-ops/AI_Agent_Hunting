@@ -160,7 +160,7 @@ class Harness:
                     parts.append(f"  observation: {step.observation}")
         if complaint:
             parts += ["", f"YOUR LAST REPLY WAS REJECTED: {complaint}. Reply again with one JSON object."]
-        parts += ["", "NEXT STEP"]
+        parts += ["", f"NEXT STEP (this is step {len(steps) + 1} of {self.max_steps}; the last step must be a final answer)"]
         return "\n".join(parts)
 
     # -- one step -----------------------------------------------------------------------

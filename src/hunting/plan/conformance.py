@@ -12,6 +12,7 @@ import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
+from hunting.plan.conventions import CORE_STAGE_IDS
 from hunting.plan.digest import core_digest, plan_digest
 from hunting.plan.language import foreign_words, vocabulary
 from hunting.plan.render import BindError, bind_plan
@@ -205,7 +206,7 @@ def check_plan(plan: HuntPlan) -> list[Finding]:
     # ---- P14
     if plan.parent_plan_id is None:
         present = {s.stage_id for s in core}
-        for sid in ("S1", "S2", "S3"):
+        for sid in CORE_STAGE_IDS:
             if sid not in present and not any(f"giai đoạn {sid}" in t for t in plan.manual_todo):
                 fail("P14", sid, "phần lõi thiếu giai đoạn này nhưng kế hoạch không nói ra trong việc người phải tự làm")
     # ---- language (WARN only): free text of LLM suggestions

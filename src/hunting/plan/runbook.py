@@ -6,13 +6,10 @@ with the same core have the same runbook for the core part.
 """
 from __future__ import annotations
 
+from hunting.plan.conventions import GATE_QUESTIONS
 from hunting.plan.schema import HuntPlan, Query, RunbookStep, Stage
 
-_GATE_QUESTION = {
-    "impact": "Giai đoạn này là dấu hiệu thành công / hậu khai thác. Nếu có kết quả: có chuyển sự cố sang IR không? (công cụ chỉ gợi ý, người quyết định)",
-    "indicator": "Giai đoạn này chỉ chứng minh có nỗ lực khai thác. Có ghi nhận và chạy vòng pivot (REFINE) để tìm hậu quả không?",
-    "context": "Giai đoạn này là nhiễu nền mong đợi. Ghi nhận, không coi là xâm nhập. Có sang giai đoạn kế tiếp không?",
-}
+_GATE_QUESTION = GATE_QUESTIONS
 
 
 def _query_step(n: int, q: Query, plan: HuntPlan, optional: bool) -> RunbookStep:
@@ -45,7 +42,7 @@ def _gate_step(n: int, stage: Stage) -> RunbookStep:
             "Ghi nhận kết luận của người chạy (có / không có dấu hiệu, lý do) trước khi sang giai đoạn kế tiếp."]
         + (["Giai đoạn này là gợi ý của LLM: kết quả chỉ để tham khảo, không dùng để leo thang."] if optional else []),
         record=["kết luận của giai đoạn do người chạy viết"], stop_if=stop_if,
-        human_decision=_GATE_QUESTION.get(stage.significance, _GATE_QUESTION["indicator"]), optional=optional,
+        human_decision=_GATE_QUESTION.get(stage.significance, _GATE_QUESTION.get("indicator", "")), optional=optional,
     )
 
 

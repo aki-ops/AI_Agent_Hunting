@@ -144,7 +144,14 @@ Vận hành LLM (đều tuỳ chọn):
 | `LLM_CACHE_DIR`, `LLM_CACHE` | cache completion theo (provider, model, temperature, max_tokens, prompt, system). Chạy lại cùng đầu vào là **0 token** và cho **cùng `plan_digest`**; `LLM_CACHE=0` để tắt |
 | `LLM_TRACE_FILE`, `LLM_TRACE` | một dòng JSON mỗi lời gọi: độ trễ, token, số lần thử, key nào, cached, lỗi. `LLM_TRACE=0` để tắt; mặc định `artifacts/traces/llm.jsonl` |
 
-Harness nền (dùng cho M-LTH và mọi tool sau này):
+M-LTH — harness đã nối với tool chỉ đọc trên CDB (dùng như lệnh):
+
+```bash
+python main.py agent --task "was host X attacked on 2016-08-10?" --redact --max-steps 6
+# -> artifacts/agent/<thời gian>/transcript.md + result.json, trace ở artifacts/traces/agent.jsonl
+```
+
+Harness nền (dùng như thư viện, cho tool khác sau này):
 
 ```python
 from hunting.harness import Harness, Tool
@@ -187,4 +194,6 @@ ruff check .
 | `src/hunting/intel/`, `src/hunting/plan/`, `plan_cli.py` | hướng Prepare-only: tình báo công khai → `HuntPlan` → `verify` (xem `docs/LUONG-HOAT-DONG.md`) |
 | `configs/families.yaml` | họ sản phẩm → tiến trình cha, để một site tự sửa/tự thêm mà không đọc mã (tuỳ chọn; thiếu tệp vẫn chạy) |
 | `src/hunting/harness/` | **harness nền**: vòng lặp có chặn `LLM → JSON một bước → tool → quan sát → tiếp`, sửa lời gọi hỏng, chặn gọi trùng, transcript + trace. Không chứa tool nghiệp vụ nào — người dùng tự truyền `Tool` vào |
+| `src/hunting/agent_cli.py`, `src/hunting/tools.py` | lệnh `main.py agent`: harness + hai tool chỉ đọc trên CDB (`describe_data`, `query_events`) |
+| `src/hunting/plan/conventions.py` | một nguồn từ vựng (nguồn dữ liệu, loại dấu vết, mức ý nghĩa, câu hỏi cổng người), suy ra từ `schema.py` |
 | (lịch sử git) | engine v6 (ClaimGraph) và tài liệu cũ nằm trong lịch sử git: `git checkout v6-engine-final` (commit `9d49fe1`, có trong lịch sử nhánh `huy`) |

@@ -72,6 +72,10 @@ def main(argv: list[str] | None = None) -> int:
         from hunting.plan_cli import main as plan_main
 
         return plan_main(raw)
+    if raw and raw[0] == "agent":  # the harness: the model chooses read-only queries itself
+        from hunting.agent_cli import main as agent_main
+
+        return agent_main(raw[1:])
     args = _parser().parse_args(argv)
     files = _collect(args)
     if not files:

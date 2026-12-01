@@ -2,7 +2,7 @@
 
 - **Trạng thái:** báo cáo hợp nhất (thay cho các bản rời trước đây)
 - **Nhánh:** `huy` · **Ngày:** 2026-11-23
-- **Kiểm thử tại thời điểm viết:** `pytest tests -q` → **247 passed**, `ruff check` sạch
+- **Kiểm thử tại thời điểm viết:** `pytest tests -q` → **263 passed**, `ruff check` sạch
 - **Tài liệu liên quan:** [`HUONG-DAN-SU-DUNG.md`](HUONG-DAN-SU-DUNG.md) (cách chạy), [`LUONG-HOAT-DONG.md`](LUONG-HOAT-DONG.md) (luồng + vị trí mã)
 
 ## 0. Quy ước trung thực
@@ -99,6 +99,7 @@ flowchart LR
 
 | Lớp harness | Có? | Bằng chứng |
 |---|---|---|
+| **Được nối vào dự án** | **Có** | `main.py agent` → `agent_cli.py` → `harness` + `tools.py` (nối xong P0) |
 | Truy cập model | Có | `llm.py`: retry backoff, fallback model, xoay key, timeout |
 | Hợp đồng đầu ra + sửa | Có | `plan/build.py` (`attempts=3`), `harness/loop.py` (`attempts=2`) |
 | **Vòng tool** | Có | `src/hunting/harness/loop.py` (mới) |
@@ -128,7 +129,27 @@ flowchart TD
     F --> I{"Người duyệt"} --> G --> J{"Quyết định cuối"}
 ```
 
-### 4.5. Chi phí và tốc độ
+### 4.5. M-LTH đã chạy được (harness + tool thật)
+
+`main.py agent` nối harness với hai tool chỉ đọc trên CDB (`describe_data`, `query_events`). Chạy thật trên `data/botsv1_eval.sqlite`, câu hỏi *"imreallynotbatman.com có bị tấn công 2016-08-10 21:36–22:00Z không?"*:
+
+- 6 bước, 6 lời gọi, 16.018 token, `stopped=final`.
+- Model tự đổi trường khi câu trả lời rỗng (`host` → `domain`), tự thu hẹp (`limit 200` → `50`), rồi tự kết luận: thấy chuỗi Acunetix + probe traversal trong web log, **và** nói rõ truy vấn Sysmon `event_id=1` trả 0 dòng nên “dữ liệu này không cho thấy hoạt động tiến trình sau khai thác”.
+- Đó là hành vi đúng: tách “thấy nguồn này” khỏi “không có bằng chứng ở nguồn kia”.
+
+Chi tiết lệnh và transcript: `HUONG-DAN-SU-DUNG.md` mục 7.
+
+### 4.6. Gọn nợ kỹ thuật đã trả (P0)
+
+| Việc | Trước | Sau |
+|---|---|---|
+| Từ vựng rải 6 nơi | thêm nguồn mới phải sửa tay 6 tệp | `plan/conventions.py` là nguồn duy nhất; `catalog` **assert** khớp schema lúc import, P14 đọc `CORE_STAGE_IDS` |
+| Cắt im lặng | mất dấu vết không biết | `MAX_LITERALS`, `[:4]`, `[:14]` đều ghi `notes` |
+| P13 báo sai khi intel mỏng | truy vấn tiến trình bị coi là “không có chuỗi từ PoC” | truy vấn tiến trình sinh từ bảng họ sản phẩm được đặt `grounded=None` (đúng ý miễn trừ của P13) |
+| Repo có metadata nhưng **0 tệp** (hạn mức GitHub) | kế hoạch co lại mà không nói | `manual_todo` nêu rõ và nhắc đặt `GITHUB_TOKEN` |
+| Harness rời | không ai gọi | `main.py agent` + `tools.py` + `CdbAdapter.select_rows` (chỉ đọc, chặn câu lệnh thứ hai, kẹp `limit`) |
+
+### 4.7. Chi phí và tốc độ
 
 | Cấu hình | Lời gọi | Token | Ghi chú |
 |---|---|---|---|
@@ -158,7 +179,7 @@ flowchart TD
 |---|---|---|
 | Hypothesis-driven | Người săn đặt giả thuyết từ PoC | **Đã có** (hướng chính) |
 | **M-ATH** (Model-Assisted) | Mô hình **hỗ trợ** xếp hạng/phân loại trên tập ứng viên | **Một phần**: `poc/judge.py` đã đúng hình dạng (verdict + đa số phiếu + fail-closed); thiếu **bộ sinh ứng viên** |
-| **M-LTH** (Model-Led) | Model **dẫn dắt**: tự chọn việc để xem | **Nền đã có**: `harness/` chạy được; thiếu tool đọc dữ liệu |
+| **M-LTH** (Model-Led) | Model **dẫn dắt**: tự chọn việc để xem | **Đã chạy được**: `main.py agent` + 2 tool chỉ đọc trên CDB; mới là bản đầu, tool còn ít |
 | Baseline | So với đường cơ sở | **Một phần**: `act.py` có định dạng đầu ra; thiếu bộ dựng baseline |
 
 Điểm cần nói rõ trong mọi báo cáo: **M-ATH hiện tại không phải agent** — nó là bộ phân loại được gọi sau một lượt chạy tất định. Chỉ khi nối harness + tool truy vấn mới thành M-LTH.
@@ -171,7 +192,7 @@ flowchart TD
 | 1 | Chạy thật trên Splunk; đo và cắt token đọc schema | 4/4 kế hoạch chạy hết; `cost_verdict`; token giảm ≥ 40% | 2–3 tuần |
 | 2 | Act thật: truyền `live_checker`, CLI `act`, backlog cấp hunt, stakeholder 1 trang, gói IR | 3 `kind` gọi được từ CLI; escalate sinh đủ gói | 0,5–1 tuần |
 | 3 | `scope.yaml` + `max_duration` thành đầu vào thật | scope rỗng → "không áp dụng", không sinh 18 truy vấn | 1 tuần |
-| 4 | Tool `query_events` trên CDB → **M-LTH** đầu-cuối | một câu hỏi → chuỗi tool có trace, kết luận đọc được | 1–2 tuần |
+| 4 | **M-LTH** đầu-cuối | **xong bản đầu** (2026-11-23): 6 bước, 16k token, kết luận đọc được, có transcript + trace; còn thiếu tool cho web/auth/DNS riêng và kiểm kết luận | còn 1 tuần |
 | 5 | Baseline hunting | lệch cấy vào dữ liệu thử được phát hiện | 1–1,5 tuần |
 | 6 | Vòng tri thức: ghi quyết định của người, đo tỉ lệ chấp nhận gợi ý | báo cáo tháng, không cần LLM tổng hợp | 2 tuần |
 

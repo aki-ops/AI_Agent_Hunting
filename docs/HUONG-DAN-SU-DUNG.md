@@ -114,7 +114,30 @@ Bảy kết quả: `ESCALATE_AFFECTED`, `REFINE` (sinh `iter2/`), `COLLECT_DATA`
 
 Kỳ vọng: `20 rules, 0 FAIL`. WARN là ghi chú chất lượng, không phải lỗi.
 
-## 7. Harness nền (M-LTH)
+## 7. Harness nền / M-LTH
+
+### 7.1. Lệnh `agent` (tool chỉ đọc trên CDB)
+
+```bash
+.venv\Scripts\python.exe main.py agent \
+    --task "was host imreallynotbatman.com attacked on 2016-08-10 between 21:36 and 22:00 UTC?" \
+    --redact --max-steps 6
+```
+
+| Cờ | Mặc định | Tác dụng |
+|---|---|---|
+| `--task` | (bắt buộc) | câu hỏi cho model |
+| `--db` | `data/botsv1_eval.sqlite` | CDB để query |
+| `--max-steps` | 6 | số bước; bước cuối phải là `final` |
+| `--redact` | tắt | che host/user/IP trước khi gửi model |
+| `--trace` | `artifacts/traces/agent.jsonl` | trace từng bước và từng lời gọi tool |
+| `--out` | `artifacts/agent/<thời gian>` | nơi ghi `transcript.md` + `result.json` |
+
+Hai tool model có thể gọi: `describe_data` (loại sự kiện, số dòng, khoảng thời gian) và `query_events` (`where` kiểu SQL + `limit` ≤ 200). Mọi truy vấn chỉ đọc, câu lệnh thứ hai bị chặn, `limit` bị kẹp.
+
+Kỳ vọng của một lượt tốt: model xem dữ liệu → query → **đổi cách lọc khi rỗng** → trả lời kèm bằng chứng. Nếu chạm `max_steps`, `stopped=max_steps` và `answer` là suy nghĩ cuối (chưa phải kết luận).
+
+### 7.2. Dùng như thư viện
 
 ```python
 from hunting.harness import Harness, Tool
@@ -162,6 +185,8 @@ Dữ liệu: `data/botsv1_eval.sqlite` (git-ignored). Dựng lại bằng `scrip
 | Cảnh báo `Resolved model mismatch` | autogen ước lượng token theo tên model | vô hại; chỉ là cảnh báo |
 | `check` báo WARN `P13` | gợi ý LLM không có chuỗi từ PoC | đúng bản chất, người duyệt xem kỹ |
 | `check` báo WARN `P5` | có từ trông như ngoại ngữ | thường là tên công cụ (`marshalsec`) — bỏ qua được |
+| `agent` dừng với `max_steps` | model chưa kịp kết luận | tăng `--max-steps`; prompt đã nhắc "bước cuối phải là final" |
+| `agent` báo `query failed: no such column` | model dùng cột không tồn tại | xem `describe_data` trong transcript; bộ nhớ cache có thể giữ câu trả lời cũ |
 
 ## 10. Chạy test và đọc kết quả mẫu
 
@@ -178,6 +203,7 @@ Dữ liệu: `data/botsv1_eval.sqlite` (git-ignored). Dựng lại bằng `scrip
 | `test_llm_ops.py` | fallback, key pool, judge votes, chu kỳ PEAK |
 | `test_llm_cache_trace.py` | cache completion + trace |
 | `test_harness.py` | vòng harness, sửa lời gọi, tool lỗi, trace |
+| `test_agent_and_conventions.py` | một nguồn từ vựng, ghi chú khi cắt, `select_rows` chỉ đọc, lệnh `agent` |
 | `test_pipeline.py`, `test_act.py`, `test_cdb_adapter.py` | pipeline lab |
 
 Kết quả mẫu đã kiểm chứng: `results/prepare-multi-poc-v04/` (4 PoC) và `results/botsv1-peak-run/`.

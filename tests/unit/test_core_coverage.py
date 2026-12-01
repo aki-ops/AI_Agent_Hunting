@@ -110,6 +110,21 @@ def test_a_missing_or_broken_yaml_falls_back_to_the_builtins(tmp_path: Path, mon
     assert parent_family(_bundle())[0] == "ứng dụng Java"  # a broken file never stops a plan
 
 
+def test_family_process_searches_are_exempt_from_the_quoted_intel_rule():
+    """Their literals are process names from the family table, not strings from the PoC; P13 says so."""
+    core = build_core(_bundle(), 200)  # no indicators, so no PoC string could be quoted
+    endpoint = [q for q in _queries(core, "endpoint") if "parent_process_name" in q.spl]
+    assert endpoint and all(q.grounded is None for q in endpoint)
+
+
+def test_repos_without_files_are_reported_as_a_hole_in_the_core():
+    bundle = _bundle(indicators=())
+    bundle.repos.append(PocRepo(full_name="a/b", url="https://github.com/a/b", stars=10, files=[]))
+    core = build_core(bundle, 200)
+    assert any("Không đọc được tệp nào của PoC" in t for t in core.manual_todo)
+    assert any("GITHUB_TOKEN" in t for t in core.manual_todo)
+
+
 def test_cpe_wins_over_a_passing_mention_in_the_prose():
     bundle = _bundle(
         description="A flaw in spring_framework; deployments behind nginx are also affected.",

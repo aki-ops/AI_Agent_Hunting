@@ -6,6 +6,8 @@ same search can be bound to different deployments.
 """
 from __future__ import annotations
 
+from hunting.plan.conventions import DATA_SOURCES
+
 CATALOG: dict[str, dict[str, object]] = {
     "web": {
         "placeholder": "{{INDEX_WEB}}",
@@ -43,6 +45,12 @@ CATALOG: dict[str, dict[str, object]] = {
         "fields": ["_raw", "host", "source", "sourcetype"],
     },
 }
+
+# The catalog must describe exactly the data sources the contract allows: a new source added to
+# ``schema.DataSource`` fails here at import time instead of surfacing as a KeyError deep in a run.
+assert set(CATALOG) == set(DATA_SOURCES), (
+    f"catalog and schema disagree on data sources: {sorted(set(CATALOG) ^ set(DATA_SOURCES))}"
+)
 
 PLACEHOLDERS = {str(v["placeholder"]) for v in CATALOG.values()}
 TIME_PLACEHOLDERS = ("{{EARLIEST}}", "{{LATEST}}", "{{MAX_ROWS}}")
