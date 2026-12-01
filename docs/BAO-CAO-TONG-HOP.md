@@ -2,7 +2,7 @@
 
 - **Trạng thái:** báo cáo hợp nhất (thay cho các bản rời trước đây)
 - **Nhánh:** `huy` · **Ngày:** 2026-11-23
-- **Kiểm thử tại thời điểm viết:** `pytest tests -q` → **273 passed**, `ruff check` sạch
+- **Kiểm thử tại thời điểm viết:** `pytest tests -q` → **282 passed**, `ruff check` sạch
 - **Tài liệu liên quan:** [`HUONG-DAN-SU-DUNG.md`](HUONG-DAN-SU-DUNG.md) (cách chạy), [`LUONG-HOAT-DONG.md`](LUONG-HOAT-DONG.md) (luồng + vị trí mã)
 
 ## 0. Quy ước trung thực
@@ -150,7 +150,25 @@ Chi tiết lệnh và transcript: `HUONG-DAN-SU-DUNG.md` mục 7.
 | SQLite dùng chéo thread (do H2) | tool chạy trong worker thread báo `check_same_thread` | `sqlite3.connect(..., check_same_thread=False)`; tool được gọi tuần tự nên an toàn |
 | Harness rời | không ai gọi | `main.py agent` + `tools.py` + `CdbAdapter.select_rows` (chỉ đọc, chặn câu lệnh thứ hai, kẹp `limit`) |
 
-### 4.7. Chi phí và tốc độ
+### 4.7. Đánh giá hành vi của agent (H6)
+
+Bộ 11 task trên CDB thật (`eval/agent-tasks.jsonl`), mỗi task có nhóm chuỗi phải khớp thay vì một câu trả lời cố định:
+đếm dòng theo `event_id`, phạm vi DNS, host web, pha tấn công của `imreallynotbatman.com`, kiểu URI, và một **đối chứng âm**
+(domain không tồn tại → phải trả lời không có dòng).
+
+| | |
+|---|---|
+| Task | **11** |
+| Đạt | **11 (100%)** |
+| Kết thúc bằng `final` | 100% |
+| Bước trung bình | 3,09 |
+| Token trung bình / task | 4.982 |
+| Tổng token | 54.806 |
+
+Kết quả và cách tái chạy: `results/agent-eval-2026-12-01/`. Giới hạn phải nói: 11 task trên một bộ dữ liệu công khai là mẫu nhỏ;
+phép chấm chấp nhận nhiều cách diễn đạt nên nó kiểm **sự kiện**, không kiểm văn phong; đổi model hoặc đổi dữ liệu thì phải chạy lại.
+
+### 4.8. Chi phí và tốc độ
 
 | Cấu hình | Lời gọi | Token | Ghi chú |
 |---|---|---|---|
@@ -160,7 +178,7 @@ Chi tiết lệnh và transcript: `HUONG-DAN-SU-DUNG.md` mục 7.
 | `bind`/`verify`/`check`/pivot | 0 | 0 | thuần mã |
 | Chạy lại cùng input (cache) | 0 thật | 0 | 17,8s → 0,0s, digest y hệt |
 
-### 4.8. Pipeline lab trên BOTS v1 (nhánh phụ, giữ làm bộ thử)
+### 4.9. Pipeline lab trên BOTS v1 (nhánh phụ, giữ làm bộ thử)
 
 0 FP trên 4,38 triệu dòng benign; Joomla RCE MATCHED trên 19,7 nghìn dòng tấn công thật; judge `INCONCLUSIVE 0,82` — kết luận **đúng** vì chỉ thấy recon, thiếu payload khai thác.
 
@@ -218,7 +236,7 @@ Chi tiết lệnh và transcript: `HUONG-DAN-SU-DUNG.md` mục 7.
 | 13 | Quản lý ngữ cảnh | **Thiếu** | transcript dài vô hạn | cắt/tóm tắt theo ngân sách token |
 | 14 | Chính sách tool | Một phần | `read_only=True` chỉ là **nhãn**, chưa ép | ép chỉ đọc; allowlist theo lượt |
 | 15 | Người trong vòng lặp (agent) | **Thiếu** | `plan` có cổng, `agent` chưa | ghi quyết định của người vào `result.json` |
-| 16 | Đánh giá hành vi | **Thiếu** | chỉ có unit test | bộ 10–20 task có đáp án, đo tỉ lệ đúng |
+| 16 | Đánh giá hành vi | Đủ (H6) | `eval/agent-tasks.jsonl` (11 task), `scripts/eval_agent.py`; chạy thật **11/11**, 3,09 bước, 4.982 token/task; kết quả ở `results/agent-eval-2026-12-01/` | mẫu còn nhỏ, một bộ dữ liệu |
 
 ### 7.3. Đã xong trong đợt này
 
@@ -229,7 +247,8 @@ Chi tiết lệnh và transcript: `HUONG-DAN-SU-DUNG.md` mục 7.
 | Harness nền (loop, tool registry, sửa lời gọi) | `d6d81b0` |
 | Nối `main.py agent`, tool CDB, `conventions.py`, ghi chú khi cắt, P13/0-tệp | `16caf72` |
 | Trần token mỗi lượt `agent` + trần thời gian mỗi tool (H1, H2) | `d45c425` |
-| Nén quan sát theo cấu trúc, giảm 95% ký tự (H4) | commit này |
+| Nén quan sát theo cấu trúc, giảm 95% ký tự (H4) | `13a899e` |
+| Bộ đánh giá hành vi 11 task, chạy thật 11/11 (H6) | commit này |
 
 ### 7.4. Việc còn lại để thành harness hoàn chỉnh
 
@@ -238,12 +257,12 @@ Chi tiết lệnh và transcript: `HUONG-DAN-SU-DUNG.md` mục 7.
 | **H3** | `required` args + schema kết quả | tool thật có tham số tuỳ chọn; kết quả cần kiểm | khai báo `required`, thiếu khoá tuỳ chọn vẫn chạy | 4h |
 
 | **H5** | Ép chính sách tool | `read_only` hiện chỉ là nhãn | tool ghi ngoài allowlist bị từ chối; test | 4h |
-| **H6** | Bộ đánh giá 10–20 task | chưa biết harness trả lời đúng bao nhiêu % | tập task + đáp án; báo cáo pass rate, số bước, token | 1–2 ngày |
+
 | **H7** | Trạng thái lượt chạy + resume | dừng giữa đường là mất | `state.json` ghi bước; chạy lại tiếp được | 1 ngày |
 | **H8** | Nhiều tool mỗi bước | đỡ vòng lặp, rẻ hơn | `{"tools":[...]}` chạy tuần tự, trace như cũ | 1 ngày |
 | **H9** | Chạy hàng loạt | săn nhiều giả thuyết | `agent --tasks-file f.jsonl`, có tổng kết | 1 ngày |
 
-Đã xong: **H1, H2, H4**. Thứ tự đề nghị tiếp: **H6** (bộ đánh giá — hiện là thứ đo được ít nhất), rồi H3, H5, H7–H9.
+Đã xong: **H1, H2, H4, H6**. Còn: H3, H5, H7–H9 (thứ tự đề nghị: H3 → H5 → H7 → H8 → H9).
 
 ### 7.5. Điều kiện tuyên bố "harness hoàn chỉnh"
 
@@ -258,16 +277,17 @@ Tick đủ 8 dòng này thì mới gọi là xong:
 - [ ] Có bộ đánh giá hành vi, chạy trong CI, số liệu đưa vào báo cáo.
 - [ ] Không có hằng số nào của riêng một khách hàng nằm trong `harness/`.
 
-### 7.6. Chỉ số riêng cho harness (đọc từ trace)
+### 7.6. Chỉ số riêng cho harness (đọc từ trace và bộ đánh giá)
 
-| Chỉ số | Cách đo | Đích |
-|---|---|---|
-| Số bước / lượt | `len(result.steps)` | ≤ 6 |
-| Tỉ lệ kết thúc bằng `final` | `stopped == "final"` | ≥ 80% |
-| Tỉ lệ phải sửa lời gọi | đếm `YOUR LAST REPLY WAS REJECTED` | ≤ 20% |
-| Token / lượt | `llm.total_tokens` | ≤ 20k |
-| Tỉ lệ cache hit | `llm.cache_hits / llm.calls` | ≥ 50% khi chạy lại |
-| Số lời gọi tool / lượt | trace `kind=tool` | 2–4 |
+| Chỉ số | Cách đo | Đích | Hiện tại |
+|---|---|---|---|
+| Tỉ lệ đúng trên bộ đánh giá | `scripts/eval_agent.py` | ≥ 90% | **100%** (11/11) |
+| Số bước / lượt | `len(result.steps)` | ≤ 6 | 3,09 |
+| Tỉ lệ kết thúc bằng `final` | `stopped == "final"` | ≥ 80% | 100% |
+| Tỉ lệ phải sửa lời gọi | đếm `YOUR LAST REPLY WAS REJECTED` | ≤ 20% | chưa đo |
+| Token / lượt | `llm.total_tokens` | ≤ 20k | 4.982 |
+| Tỉ lệ cache hit | `llm.cache_hits / llm.calls` | ≥ 50% khi chạy lại | có (17,8s → 0,0s) |
+| Số lời gọi tool / lượt | trace `kind=tool` | 2–4 | ~2 |
 
 ## 8. Kế hoạch phát triển
 

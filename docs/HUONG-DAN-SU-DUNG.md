@@ -144,7 +144,18 @@ Mã thoát: `0` có kết luận (`final`), `6` hết bước hoặc hết ngân
 
 Còn thiếu so với “đầy đủ” (báo cáo mục 7): nén quan sát, tham số tuỳ chọn, ép chính sách tool, bộ đánh giá hành vi. Kết luận của `agent` là **advisory**, luôn cần người đọc transcript.
 
-### 7.2. Dùng như thư viện
+### 7.2. Đánh giá hành vi của agent
+
+```bash
+.venv\Scripts\python.exe scripts/eval_agent.py --limit 3     # smoke test
+.venv\Scripts\python.exe scripts/eval_agent.py              # cả bộ, ~55k token
+```
+
+Bộ task ở `eval/agent-tasks.jsonl` (11 task): đếm dòng theo `event_id`, phạm vi DNS, host web, pha tấn công, kiểu URI, và một đối chứng âm. Mỗi task có nhóm chuỗi phải khớp (chấp nhận nhiều cách diễn đạt), nên chấm **sự kiện** chứ không chấm văn phong. Mã thoát `0` khi đạt 100%, `1` khi có task trượt → dùng được như cổng CI.
+
+Kết quả mẫu: `results/agent-eval-2026-12-01/` (11/11, 3,09 bước, 4.982 token/task).
+
+### 7.3. Dùng như thư viện
 
 ```python
 from hunting.harness import Harness, Tool
@@ -194,6 +205,7 @@ Dữ liệu: `data/botsv1_eval.sqlite` (git-ignored). Dựng lại bằng `scrip
 | `check` báo WARN `P5` | có từ trông như ngoại ngữ | thường là tên công cụ (`marshalsec`) — bỏ qua được |
 | `agent` dừng với `max_steps` | model chưa kịp kết luận | tăng `--max-steps`; prompt đã nhắc "bước cuối phải là final" |
 | `agent` dừng với `budget` | `--token-budget` quá nhỏ so với một lời gọi | tăng trần (một lời gọi cỡ 1–2k token) |
+| `eval_agent.py` trượt 1 task | model trả lời khác kỳ vọng hoặc chạm `max-steps` | đọc cột "Why it failed" trong report; tăng `--max-steps` rồi chạy lại |
 | Tool báo `ERROR: timeout` | truy vấn chậm hơn `--tool-timeout` | tăng thời gian hoặc thu hẹp `where`/`limit`; lưu ý truy vấn cũ có thể vẫn đang chạy |
 | Câu trả lời chỉ nói về 10 dòng đầu | quan sát đã bị nén (`_count` + `_sample`) | bình thường; tăng `--sample-rows` nếu cần xem nhiều hơn, hoặc bảo model thu hẹp `where` |
 | `agent` báo `query failed: no such column` | model dùng cột không tồn tại | xem `describe_data` trong transcript; bộ nhớ cache có thể giữ câu trả lời cũ |
@@ -214,6 +226,7 @@ Dữ liệu: `data/botsv1_eval.sqlite` (git-ignored). Dựng lại bằng `scrip
 | `test_llm_cache_trace.py` | cache completion + trace |
 | `test_harness.py` | vòng harness, sửa lời gọi, tool lỗi, trace |
 | `test_agent_and_conventions.py` | một nguồn từ vựng, ghi chú khi cắt, `select_rows` chỉ đọc, lệnh `agent` |
+| `test_agent_eval.py` | đọc/kiểm task file, chấm điểm, tổng kết, đo token mỗi task |
 | `test_pipeline.py`, `test_act.py`, `test_cdb_adapter.py` | pipeline lab |
 
 Kết quả mẫu đã kiểm chứng: `results/prepare-multi-poc-v04/` (4 PoC) và `results/botsv1-peak-run/`.

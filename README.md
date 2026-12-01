@@ -149,6 +149,9 @@ M-LTH — harness đã nối với tool chỉ đọc trên CDB (dùng như lện
 ```bash
 python main.py agent --task "was host X attacked on 2016-08-10?" --redact --max-steps 6 --token-budget 20000
 # -> artifacts/agent/<thời gian>/transcript.md + result.json, trace ở artifacts/traces/agent.jsonl
+
+python scripts/eval_agent.py            # bộ 11 task có đáp án: 11/11, 3,09 bước, 4.982 token/task
+# -> artifacts/eval/<thời gian>/report.md; kết quả mẫu ở results/agent-eval-2026-12-01/
 ```
 
 Harness nền (dùng như thư viện, cho tool khác sau này):
@@ -196,4 +199,5 @@ ruff check .
 | `src/hunting/harness/` | **harness nền**: vòng lặp có chặn `LLM → JSON một bước → tool → quan sát → tiếp`, sửa lời gọi hỏng, chặn gọi trùng, transcript + trace. Không chứa tool nghiệp vụ nào — người dùng tự truyền `Tool` vào |
 | `src/hunting/agent_cli.py`, `src/hunting/tools.py` | lệnh `main.py agent`: harness + hai tool chỉ đọc trên CDB (`describe_data`, `query_events`) |
 | `src/hunting/plan/conventions.py` | một nguồn từ vựng (nguồn dữ liệu, loại dấu vết, mức ý nghĩa, câu hỏi cổng người), suy ra từ `schema.py` |
+| `src/hunting/eval/`, `eval/agent-tasks.jsonl`, `scripts/eval_agent.py` | bộ đánh giá hành vi của agent (11 task, có đối chứng âm) |
 | (lịch sử git) | engine v6 (ClaimGraph) và tài liệu cũ nằm trong lịch sử git: `git checkout v6-engine-final` (commit `9d49fe1`, có trong lịch sử nhánh `huy`) |

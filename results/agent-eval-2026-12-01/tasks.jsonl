@@ -1,0 +1,11 @@
+{"id": "count-process", "question": "How many process_creation rows does the local telemetry hold, and how many of them are event_id 4688?", "expect": [["4688"], ["3,642,895", "3642895", "3.6"]], "note": "known: 3,642,895 rows of 4688"}
+{"id": "count-event1", "question": "How many rows have event_id 1?", "expect": [["66"]], "note": "known: 66 rows (Sysmon event 1)"}
+{"id": "count-auth", "question": "How many authentication rows with event_id 4624 are there?", "expect": [["4624"], ["579,580", "579580", "579"]], "note": "known: 579,580"}
+{"id": "count-smb", "question": "Which SMB event ids exist and how many rows are 5145?", "expect": [["5140"], ["5145"], ["55,023", "55023"]], "note": "known: 5140=63,859; 5145=55,023"}
+{"id": "count-4648", "question": "Are there explicit-logon rows (event_id 4648), and how many?", "expect": [["4648"], ["1,206", "1206"]], "note": "known: 1,206"}
+{"id": "dns-window", "question": "Is there DNS telemetry, and which day does it cover?", "expect": [["dns"], ["2016-08-24"]], "note": "known: 35,904 rows, only 2016-08-24"}
+{"id": "web-host", "question": "Do we have web_request rows, and which host recorded them?", "expect": [["web_request"], ["splunk-02"]], "note": "known: 39,010 rows, host splunk-02"}
+{"id": "attack-domain", "question": "Was imreallynotbatman.com attacked on 2016-08-10 between 21:36 and 22:00 UTC? Give the evidence you saw.", "expect": [["acunetix", "joomla", "administrator.cgi", "index.php"]], "note": "attack phase: scanner probes then CMS paths"}
+{"id": "uri-patterns", "question": "Which URI patterns appear for imreallynotbatman.com in the web logs? Name at least two kinds.", "expect": [["acunetix"], ["index.php", "administrator", "joomla", "cfide"]], "note": "scanner probe + CMS/admin discovery"}
+{"id": "single-row-domain", "question": "What domain appears in the web_request row at 2016-08-01T00:01:01Z on host splunk-02?", "expect": [["trafficmanager"]], "note": "known: tele.trafficmanager.net"}
+{"id": "absent-domain", "question": "Is there any row for the domain example.invalid in the local telemetry?", "expect": [["no row", "0 row", "none", "not present", "zero"]], "note": "negative control: never appears"}

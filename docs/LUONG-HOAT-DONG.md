@@ -148,6 +148,7 @@ flowchart TD
 | `src/hunting/plan/` | `core.py` (lõi), `build.py` (ghép + LLM), `safety.py` (kiểm SPL), `verify.py` (quyết định), `runbook.py`, `conformance.py`, `digest.py`, `render.py` (bind), `files.py` (ghi), `language.py`, `schema.py` (hợp đồng), `catalog.py` (nguồn/placeholder), `conventions.py` (**một nguồn từ vựng**) |
 | `src/hunting/harness/` | `loop.py` (Tool, ToolRegistry, Harness) |
 | `src/hunting/tools.py` | tool đọc CDB: `describe_data`, `query_events` |
+| `src/hunting/eval/` | bộ đánh giá hành vi: `load_tasks`, `score`, `run_tasks`, `summarise`, `render_md`; runner ở `scripts/eval_agent.py`, task ở `eval/agent-tasks.jsonl` |
 | `src/hunting/agent_cli.py` | lệnh `agent`: harness + tool + transcript |
 | `src/hunting/llm.py` | tầng LLM dùng chung + cache + trace + đếm token |
 | `src/hunting/prepare.py` | cầu nối PEAK Assistant, cache Prepare, chặn vòng planner |
@@ -184,6 +185,7 @@ flowchart TD
 | Thêm nguồn dữ liệu / loại dấu vết / mức ý nghĩa | `plan/schema.py` (Literal) — các tuple ở `plan/conventions.py` tự theo; nhớ thêm mục vào `plan/catalog.py` |
 | Thêm tool cho agent | `src/hunting/tools.py::telemetry_tools` (hoặc truyền danh sách khác vào `Harness`) |
 | Đổi câu hỏi cổng người | `plan/conventions.py::GATE_QUESTIONS` |
+| Thêm/sửa task đánh giá agent | `eval/agent-tasks.jsonl` (id, question, expect, note) |
 | Đổi cách chịu lỗi LLM | `llm.py::RETRY_DELAYS`, `_KEY_ERROR_MARKERS`, `PeakLlm.rotate_key/switch_model` |
 | Đổi định dạng trace | `llm.py::PeakLlm._trace`, `harness/loop.py::Harness._trace` |
 | Đổi luật khuyến nghị (lab) | `recommend.py::decide`, `_options` |
