@@ -248,6 +248,81 @@ def test_the_answer_is_advisory_until_a_person_records_a_decision(adapter, tmp_p
     assert review["note"] == "matches the web log"
 
 
+def test_a_batch_file_is_loaded_and_validated(tmp_path: Path):
+    from hunting.agent_cli import BatchError, load_batch
+
+    path = tmp_path / "tasks.jsonl"
+    path.write_text('{"id": "a", "question": "q1"}\n\n{"id": "b", "task": "q2"}\n', encoding="utf-8")
+    assert load_batch(path) == [("a", "q1"), ("b", "q2")]
+
+    path.write_text('{"id": "a/b", "question": "q"}\n', encoding="utf-8")
+    with pytest.raises(BatchError, match="path separator"):
+        load_batch(path)
+    path.write_text('{"id": "a", "question": "q"}\n{"id": "a", "question": "r"}\n', encoding="utf-8")
+    with pytest.raises(BatchError, match="duplicate"):
+        load_batch(path)
+    path.write_text("not json\n", encoding="utf-8")
+    with pytest.raises(BatchError, match="not JSON"):
+        load_batch(path)
+    path.write_text("", encoding="utf-8")
+    with pytest.raises(BatchError, match="no tasks"):
+        load_batch(path)
+
+
+def test_a_batch_runs_every_task_into_its_own_directory(adapter, tmp_path: Path, monkeypatch):
+    from hunting import agent_cli
+
+    monkeypatch.setattr(agent_cli, "CdbAdapter", lambda path: adapter)
+    _scripted(monkeypatch, agent_cli, ['{"thought": "done", "final": "ok"}'])
+    db = tmp_path / "x.sqlite"
+    db.write_bytes(b"")
+    tasks = tmp_path / "tasks.jsonl"
+    tasks.write_text('{"id": "one", "question": "q1"}\n{"id": "two", "question": "q2"}\n', encoding="utf-8")
+    out = tmp_path / "batch"
+    code = agent_cli.main(["--tasks-file", str(tasks), "--db", str(db), "--out", str(out)])
+    assert code == 0
+    assert (out / "one" / "result.json").exists() and (out / "two" / "transcript.md").exists()
+    summary = json.loads((out / "summary.json").read_text(encoding="utf-8"))
+    assert [row["id"] for row in summary["rows"]] == ["one", "two"]
+    assert {row["stopped"] for row in summary["rows"]} == {"final"}
+    assert "| Task | Stopped |" in (out / "summary.md").read_text(encoding="utf-8")
+
+
+def test_a_batch_with_an_unfinished_task_exits_six(adapter, tmp_path: Path, monkeypatch):
+    from hunting import agent_cli
+
+    monkeypatch.setattr(agent_cli, "CdbAdapter", lambda path: adapter)
+    _scripted(monkeypatch, agent_cli, ['{"thought": "again", "tool": "describe_data", "args": {}}'])
+    db = tmp_path / "x.sqlite"
+    db.write_bytes(b"")
+    tasks = tmp_path / "tasks.jsonl"
+    tasks.write_text('{"id": "stuck", "question": "q"}\n', encoding="utf-8")
+    out = tmp_path / "batch"
+    code = agent_cli.main(["--tasks-file", str(tasks), "--db", str(db), "--out", str(out), "--max-steps", "2"])
+    assert code == 6
+    assert json.loads((out / "summary.json").read_text(encoding="utf-8"))["rows"][0]["stopped"] == "max_steps"
+
+
+def test_a_malformed_batch_file_is_refused_before_any_run(adapter, tmp_path: Path, monkeypatch):
+    from hunting import agent_cli
+
+    monkeypatch.setattr(agent_cli, "CdbAdapter", lambda path: adapter)
+    db = tmp_path / "x.sqlite"
+    db.write_bytes(b"")
+    tasks = tmp_path / "bad.jsonl"
+    tasks.write_text('{"id": "a"}\n', encoding="utf-8")
+    assert agent_cli.main(["--tasks-file", str(tasks), "--db", str(db), "--out", str(tmp_path / "o")]) == 2
+
+
+def test_the_command_needs_a_task_or_a_file(adapter, tmp_path: Path, monkeypatch):
+    from hunting import agent_cli
+
+    monkeypatch.setattr(agent_cli, "CdbAdapter", lambda path: adapter)
+    db = tmp_path / "x.sqlite"
+    db.write_bytes(b"")
+    assert agent_cli.main(["--db", str(db)]) == 2
+
+
 def test_the_agent_command_needs_a_database(tmp_path: Path):
     from hunting import agent_cli
 

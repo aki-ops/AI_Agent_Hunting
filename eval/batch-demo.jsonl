@@ -1,0 +1,2 @@
+{"id": "web-source", "question": "Do we have web_request telemetry, and which host recorded it? Answer in one sentence."}
+{"id": "dns-window", "question": "Is there DNS telemetry and which day does it cover? Answer in one sentence."}

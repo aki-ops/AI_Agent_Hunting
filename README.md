@@ -150,6 +150,8 @@ M-LTH — harness đã nối với tool chỉ đọc trên CDB (dùng như lện
 python main.py agent --task "was host X attacked on 2016-08-10?" --redact --max-steps 6 --token-budget 20000
 # -> artifacts/agent/<thời gian>/transcript.md + result.json, trace ở artifacts/traces/agent.jsonl
 
+python main.py agent --tasks-file eval/batch-demo.jsonl   # chạy hàng loạt, sinh summary.md + mỗi task một thư mục
+
 python scripts/eval_agent.py            # bộ 11 task có đáp án: 11/11, 3,09 bước, 4.982 token/task
 # -> artifacts/eval/<thời gian>/report.md; kết quả mẫu ở results/agent-eval-2026-12-01/
 ```

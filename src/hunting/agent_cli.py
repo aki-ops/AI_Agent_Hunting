@@ -1,8 +1,11 @@
 """``main.py agent``: the harness driven by a question, with the local telemetry tools attached.
 
-This is the piece that turns the harness library into something the project actually uses: one task in, a bounded
+This is the piece that turns the harness library into something the project actually uses: a question in, a bounded
 tool-using run out, plus a transcript a person can read. It does not replace the Prepare-only workflow; the plan is
 still built by code. Here the model chooses what to look at.
+
+``--tasks-file`` runs a batch: one sub-directory per task plus a `summary.md`, so a handful of hypotheses can be
+worked through in one command instead of one invocation each.
 """
 from __future__ import annotations
 
@@ -11,6 +14,7 @@ import json
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 from hunting.adapters.cdb_adapter import CdbAdapter
 from hunting.console import force_utf8_console
@@ -20,15 +24,20 @@ from hunting.redact import Redactor
 from hunting.tools import telemetry_tools
 
 
+class BatchError(ValueError):
+    """The tasks file is malformed."""
+
+
 def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="main.py agent",
-        description="Answer one hunting question by letting the model choose read-only queries over the local CDB.",
+        description="Answer hunting questions by letting the model choose read-only queries over the local CDB.",
     )
-    p.add_argument("--task", required=True, help="the question to answer, e.g. 'was imreallynotbatman.com exploited?'")
+    p.add_argument("--task", help="one question, e.g. 'was imreallynotbatman.com exploited?'")
+    p.add_argument("--tasks-file", help="JSONL batch: one {\"id\", \"question\"} per line (instead of --task)")
     p.add_argument("--db", default="data/botsv1_eval.sqlite", help="SQLite CDB path [default: data/botsv1_eval.sqlite]")
-    p.add_argument("--max-steps", type=int, default=6, help="tool/final steps allowed [default: 6]")
-    p.add_argument("--token-budget", type=int, default=0, help="max LLM tokens for the whole run; 0 = unlimited")
+    p.add_argument("--max-steps", type=int, default=6, help="tool/final steps allowed per task [default: 6]")
+    p.add_argument("--token-budget", type=int, default=0, help="max LLM tokens per task; 0 = unlimited")
     p.add_argument("--tool-timeout", type=float, default=60.0, help="seconds allowed per tool call [default: 60]")
     p.add_argument("--sample-rows", type=int, default=10, help="rows of a long tool result shown to the model [default: 10]")
     p.add_argument("--env", default=".env", help="env file with LLM_ENDPOINT, LLM_API_KEY, LLM_MODEL")
@@ -36,10 +45,39 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--redact", action="store_true", help="mask host/user/IP before they leave for the model")
     p.add_argument("--trace", default="artifacts/traces/agent.jsonl", help="trace file for steps and tool calls")
     p.add_argument("--out", help="output directory [default: artifacts/agent/<UTC time>]")
-    p.add_argument("--reviewer", help="the person who reviewed the answer; writes decision.json")
+    p.add_argument("--reviewer", help="the person who reviewed the answers; recorded in result.json")
     p.add_argument("--decision", choices=("accepted", "rejected", "needs_more"), help="that person's decision")
     p.add_argument("--decision-note", default="", help="why, in the reviewer's words")
     return p
+
+
+def load_batch(path: str | Path) -> list[tuple[str, str]]:
+    """Read ``{\"id\", \"question\"}`` lines; refuse a malformed file instead of running a partial batch."""
+    tasks: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    for number, line in enumerate(Path(path).read_text(encoding="utf-8").splitlines(), 1):
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        try:
+            raw = json.loads(line)
+        except ValueError as exc:
+            raise BatchError(f"{path}:{number}: not JSON ({exc})") from exc
+        if not isinstance(raw, dict):
+            raise BatchError(f"{path}:{number}: each line must be an object")
+        task_id = str(raw.get("id") or "").strip()
+        question = str(raw.get("question") or raw.get("task") or "").strip()
+        if not task_id or not question:
+            raise BatchError(f"{path}:{number}: needs id and question")
+        if task_id in seen:
+            raise BatchError(f"{path}:{number}: duplicate id {task_id!r}")
+        if "/" in task_id or "\\" in task_id:
+            raise BatchError(f"{path}:{number}: id may not contain a path separator")
+        seen.add(task_id)
+        tasks.append((task_id, question))
+    if not tasks:
+        raise BatchError(f"{path}: no tasks")
+    return tasks
 
 
 def _transcript(task: str, result, model: str) -> str:
@@ -59,18 +97,72 @@ def _transcript(task: str, result, model: str) -> str:
             lines.append(f"- Thought: {step.thought}")
         if step.tool:
             lines.append(f"- Arguments: `{json.dumps(step.args, ensure_ascii=False)}`")
-            lines.append(f"- Observation: ```{step.observation[:800]}```")
+            observation = f"```{step.observation[:800]}```"
+            if step.error_code:
+                observation += f" (`{step.error_code}`)"
+            lines.append(f"- Observation: {observation}")
         lines.append("")
     lines += ["> The model chose what to query; every query is read-only and bounded. A person reads the answer.", ""]
+    return "\n".join(lines)
+
+
+def _usage(args: argparse.Namespace, llm: Any) -> dict[str, Any]:
+    return {
+        "model": llm.settings.model, "calls": getattr(llm, "calls", 0), "tokens": getattr(llm, "total_tokens", 0),
+        "prompt_tokens": getattr(llm, "prompt_tokens", 0), "completion_tokens": getattr(llm, "completion_tokens", 0),
+        "cache_hits": getattr(llm, "cache_hits", 0), "budget": args.token_budget or None, "meter": METER.snapshot(),
+    }
+
+
+def _review(args: argparse.Namespace) -> dict[str, Any]:
+    reviewer = (args.reviewer or "").strip()
+    return {
+        "advisory": True,
+        "reviewer": reviewer,
+        "decision": args.decision or "",
+        "note": args.decision_note,
+        "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if reviewer else "",
+    }
+
+
+def _write_run(directory: Path, task: str, result, usage: dict[str, Any], review: dict[str, Any]) -> dict[str, Any]:
+    directory.mkdir(parents=True, exist_ok=True)
+    payload = {**result.to_dict(), "llm": usage, "human_review": review}
+    (directory / "transcript.md").write_text(_transcript(task, result, usage["model"]), encoding="utf-8")
+    (directory / "result.json").write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+    return payload
+
+
+def _summary(rows: list[dict[str, Any]], model: str) -> str:
+    answered = [row for row in rows if row["stopped"] == "final"]
+    lines = [
+        "# Agent batch", "",
+        f"- Model: `{model}`",
+        f"- Tasks: **{len(rows)}** · ended with a final answer: **{len(answered)}**",
+        f"- Tokens: {sum(row['tokens'] for row in rows):,}",
+        "", "| Task | Stopped | Steps | Tokens | Answer (first 120 chars) |", "|---|---|---|---|---|",
+    ]
+    for row in rows:
+        answer = (row["answer"] or "_(none)_").replace("|", "/").replace("\n", " ")
+        lines.append(f"| `{row['id']}` | {row['stopped']} | {row['steps']} | {row['tokens']:,} | {answer[:120]} |")
+    lines += ["", "> Every run is advisory: each `result.json` carries an empty `human_review` until a person fills it.", ""]
     return "\n".join(lines)
 
 
 def main(argv: list[str] | None = None) -> int:
     force_utf8_console()
     args = _parser().parse_args(argv)
+    if not args.task and not args.tasks_file:
+        print("[-] give --task or --tasks-file", file=sys.stderr)
+        return 2
     db = Path(args.db)
     if not db.exists():
         print(f"[-] CDB database not found: {db} (build it with scripts/ingest_botsv1_eval.py)", file=sys.stderr)
+        return 2
+    try:
+        batch = load_batch(args.tasks_file) if args.tasks_file else []
+    except (OSError, BatchError) as exc:
+        print(f"[-] {exc}", file=sys.stderr)
         return 2
     out = Path(args.out) if args.out else Path("artifacts") / "agent" / datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     out.mkdir(parents=True, exist_ok=True)
@@ -83,42 +175,60 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[-] {exc}", file=sys.stderr)
         return 3
 
-    METER.begin(args.token_budget or None)
-    harness = Harness(
-        llm, telemetry_tools(adapter), max_steps=args.max_steps, trace_file=args.trace,
-        tool_timeout_s=args.tool_timeout, sample_rows=args.sample_rows, budget_error=TokenBudgetExceeded,
-    )
-    try:
-        result = harness.run(args.task)
-    except HarnessError as exc:
-        print(f"[-] {exc}", file=sys.stderr)
-        return 4
+    review = _review(args)
+    tools = telemetry_tools(adapter)
 
-    usage = {
-        "model": llm.settings.model, "calls": getattr(llm, "calls", 0), "tokens": getattr(llm, "total_tokens", 0),
-        "prompt_tokens": getattr(llm, "prompt_tokens", 0), "completion_tokens": getattr(llm, "completion_tokens", 0),
-        "cache_hits": getattr(llm, "cache_hits", 0), "budget": args.token_budget or None, "meter": METER.snapshot(),
-    }
-    review = {
-        "advisory": True,
-        "reviewer": (args.reviewer or "").strip(),
-        "decision": args.decision or "",
-        "note": args.decision_note,
-        "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if args.reviewer else "",
-    }
-    payload = {**result.to_dict(), "llm": usage, "human_review": review}
-    (out / "transcript.md").write_text(_transcript(args.task, result, llm.settings.model), encoding="utf-8")
-    (out / "result.json").write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
-    budget = f" / budget {args.token_budget:,}" if args.token_budget else ""
-    print(f"[+] {result.stopped}: {len(result.steps)} step(s), {usage['calls']} LLM call(s), "
-          f"{usage['tokens']:,} tokens{budget}, {usage['cache_hits']} cache hit(s)")
-    print(f"[+] answer: {result.answer or '(none)'}")
-    print(f"[+] transcript: {out / 'transcript.md'}")
-    print(f"[+] trace: {args.trace}")
-    if review["reviewer"]:
-        print(f"[+] reviewed by {review['reviewer']}: {review['decision'] or '(no decision recorded)'}")
-    else:
-        print("[i] advisory: the model chose what to query, a person decides. Record it with "
-              "--reviewer NAME --decision accepted|rejected|needs_more")
-    # 0 = answered; 6 = ran out of steps or budget (a transcript exists but no conclusion); 3/4 = could not start.
-    return 0 if result.stopped == "final" else 6
+    def run_one(directory: Path | None, question: str) -> tuple[Any, dict[str, Any]]:
+        METER.begin(args.token_budget or None)  # the budget is per task
+        harness = Harness(
+            llm, tools, max_steps=args.max_steps, trace_file=args.trace,
+            tool_timeout_s=args.tool_timeout, sample_rows=args.sample_rows, budget_error=TokenBudgetExceeded,
+        )
+        result = harness.run(question)
+        usage = _usage(args, llm)
+        if directory is not None:
+            _write_run(directory, question, result, usage, review)
+        return result, usage
+
+    # --- one task: the original behaviour, unchanged ---------------------------------------
+    if not batch:
+        try:
+            result, usage = run_one(out, args.task)
+        except HarnessError as exc:
+            print(f"[-] {exc}", file=sys.stderr)
+            return 4
+        budget = f" / budget {args.token_budget:,}" if args.token_budget else ""
+        print(f"[+] {result.stopped}: {len(result.steps)} step(s), {usage['calls']} LLM call(s), "
+              f"{usage['tokens']:,} tokens{budget}, {usage['cache_hits']} cache hit(s)")
+        print(f"[+] answer: {result.answer or '(none)'}")
+        print(f"[+] transcript: {out / 'transcript.md'}")
+        print(f"[+] trace: {args.trace}")
+        if review["reviewer"]:
+            print(f"[+] reviewed by {review['reviewer']}: {review['decision'] or '(no decision recorded)'}")
+        else:
+            print("[i] advisory: the model chose what to query, a person decides. Record it with "
+                  "--reviewer NAME --decision accepted|rejected|needs_more")
+        return 0 if result.stopped == "final" else 6
+
+    # --- batch ----------------------------------------------------------------------------
+    rows: list[dict[str, Any]] = []
+    for task_id, question in batch:
+        try:
+            result, usage = run_one(out / task_id, question)
+        except HarnessError as exc:
+            print(f"[-] {task_id}: {exc}", file=sys.stderr)
+            rows.append({"id": task_id, "stopped": "no_step", "steps": 0, "tokens": 0, "answer": ""})
+            continue
+        rows.append({"id": task_id, "stopped": result.stopped, "steps": len(result.steps),
+                     "tokens": usage["tokens"], "answer": result.answer})
+        print(f"[+] {task_id}: {result.stopped}, {len(result.steps)} step(s), {usage['tokens']:,} tokens")
+
+    summary = _summary(rows, llm.settings.model)
+    (out / "summary.md").write_text(summary, encoding="utf-8")
+    (out / "summary.json").write_text(json.dumps({"model": llm.settings.model, "rows": rows}, indent=2,
+                                                 ensure_ascii=False), encoding="utf-8")
+    answered = sum(1 for row in rows if row["stopped"] == "final")
+    print(f"[+] batch: {answered}/{len(rows)} ended with a final answer, "
+          f"{sum(row['tokens'] for row in rows):,} tokens")
+    print(f"[+] summary: {out / 'summary.md'}")
+    return 0 if answered == len(rows) else 6

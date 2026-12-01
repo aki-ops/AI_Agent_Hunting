@@ -134,6 +134,7 @@ Kỳ vọng: `20 rules, 0 FAIL`. WARN là ghi chú chất lượng, không phả
 | `--sample-rows` | 10 | kết quả dài được nén thành `_count` + `_sample` thay vì cắt ký tự |
 | `--reviewer NAME` | (trống) | người duyệt câu trả lời; ghi `human_review` (reviewer, at) vào `result.json` |
 | `--decision`, `--decision-note` | (trống) | `accepted` / `rejected` / `needs_more` + lý do của người duyệt |
+| `--tasks-file FILE` | — | chạy hàng loạt: JSONL một `{"id","question"}` mỗi dòng; mỗi task một thư mục con + `summary.md` |
 | `--redact` | tắt | che host/user/IP trước khi gửi model |
 | `--trace` | `artifacts/traces/agent.jsonl` | trace từng bước và từng lời gọi tool |
 | `--out` | `artifacts/agent/<thời gian>` | nơi ghi `transcript.md` + `result.json` |
@@ -146,7 +147,16 @@ Mã thoát: `0` có kết luận (`final`), `6` hết bước hoặc hết ngân
 
 Còn thiếu so với “đầy đủ” (báo cáo mục 7): nén quan sát, tham số tuỳ chọn, ép chính sách tool, bộ đánh giá hành vi. Kết luận của `agent` là **advisory**, luôn cần người đọc transcript.
 
-### 7.2. Đánh giá hành vi của agent
+### 7.2. Chạy hàng loạt (nhiều câu hỏi một lượt)
+
+```bash
+.venv\Scripts\python.exe main.py agent --tasks-file eval/batch-demo.jsonl --redact --max-steps 4 --token-budget 15000
+# -> artifacts/agent/<giờ>/web-source/, dns-window/, summary.md, summary.json
+```
+
+Định dạng mỗi dòng: `{"id": "web-source", "question": "..."}` (hoặc khoá `task`). `id` không được chứa `/`. Ngân sách token tính **mỗi task**; mã thoát `0` khi mọi task có `final`, `6` khi có task hết bước/hết ngân sách, `2` khi tệp sai (từ chối **trước** khi chạy task nào).
+
+### 7.3. Đánh giá hành vi của agent
 
 ```bash
 .venv\Scripts\python.exe scripts/eval_agent.py --limit 3     # smoke test
@@ -157,7 +167,7 @@ Bộ task ở `eval/agent-tasks.jsonl` (11 task): đếm dòng theo `event_id`, 
 
 Kết quả mẫu: `results/agent-eval-2026-12-01/` (11/11, 3,09 bước, 4.982 token/task).
 
-### 7.3. Dùng như thư viện
+### 7.4. Dùng như thư viện
 
 ```python
 from hunting.harness import Harness, Tool

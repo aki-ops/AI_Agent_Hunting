@@ -84,7 +84,7 @@ flowchart TD
 
 | # | Bước | Mã |
 |---|---|---|
-| 1 | Lệnh `agent` | `main.py` → `src/hunting/cli.py::main` → `src/hunting/agent_cli.py::main` |
+| 1 | Lệnh `agent` (một câu hỏi hoặc batch) | `main.py` → `src/hunting/cli.py::main` → `src/hunting/agent_cli.py::main`, `load_batch` |
 | 2 | Mở CDB, dựng LLM (+`--redact`) | `agent_cli.py::main` → `src/hunting/adapters/cdb_adapter.py::CdbAdapter`, `llm.py::build_llm` |
 | 3 | Gắn tool | `agent_cli.py::main` → `src/hunting/tools.py::telemetry_tools` (`describe_data`, `query_events`) |
 | 4 | Đọc dữ liệu chỉ đọc | `cdb_adapter.py::select_rows` (tự dựng SELECT, chặn `;`, kẹp `limit` ≤ 200) |
@@ -97,7 +97,7 @@ flowchart TD
 | 8d | Giữ prompt trong ngân sách | `harness/loop.py::Harness._prompt` (`max_prompt_chars`, rút gọn quan sát cũ) |
 | 10 | Người duyệt ghi quyết định | `agent_cli.py::main` → `human_review` trong `result.json` |
 | 9 | Trace tool/step/final | `harness/loop.py::Harness._trace` |
-| 10 | Ghi bằng chứng | `agent_cli.py::_transcript` → `transcript.md`, `result.json` |
+| 10 | Ghi bằng chứng | `agent_cli.py::_write_run` → `transcript.md`, `result.json`; batch thêm `_summary` → `summary.md` |
 
 Mức hoàn chỉnh của luồng này và các việc còn lại: xem `BAO-CAO-TONG-HOP.md` mục 7 (bảng H1–H9, điều kiện tuyên bố xong).
 
