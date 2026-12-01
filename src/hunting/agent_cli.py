@@ -15,7 +15,7 @@ from pathlib import Path
 from hunting.adapters.cdb_adapter import CdbAdapter
 from hunting.console import force_utf8_console
 from hunting.harness import Harness, HarnessError
-from hunting.llm import LlmUnavailable, build_llm
+from hunting.llm import METER, LlmUnavailable, TokenBudgetExceeded, build_llm
 from hunting.redact import Redactor
 from hunting.tools import telemetry_tools
 
@@ -28,6 +28,8 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--task", required=True, help="the question to answer, e.g. 'was imreallynotbatman.com exploited?'")
     p.add_argument("--db", default="data/botsv1_eval.sqlite", help="SQLite CDB path [default: data/botsv1_eval.sqlite]")
     p.add_argument("--max-steps", type=int, default=6, help="tool/final steps allowed [default: 6]")
+    p.add_argument("--token-budget", type=int, default=0, help="max LLM tokens for the whole run; 0 = unlimited")
+    p.add_argument("--tool-timeout", type=float, default=60.0, help="seconds allowed per tool call [default: 60]")
     p.add_argument("--env", default=".env", help="env file with LLM_ENDPOINT, LLM_API_KEY, LLM_MODEL")
     p.add_argument("--model", help="override LLM_MODEL from the env file")
     p.add_argument("--redact", action="store_true", help="mask host/user/IP before they leave for the model")
@@ -77,17 +79,30 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[-] {exc}", file=sys.stderr)
         return 3
 
-    harness = Harness(llm, telemetry_tools(adapter), max_steps=args.max_steps, trace_file=args.trace)
+    METER.begin(args.token_budget or None)
+    harness = Harness(
+        llm, telemetry_tools(adapter), max_steps=args.max_steps, trace_file=args.trace,
+        tool_timeout_s=args.tool_timeout, budget_error=TokenBudgetExceeded,
+    )
     try:
         result = harness.run(args.task)
     except HarnessError as exc:
         print(f"[-] {exc}", file=sys.stderr)
         return 4
 
+    usage = {
+        "model": llm.settings.model, "calls": getattr(llm, "calls", 0), "tokens": getattr(llm, "total_tokens", 0),
+        "prompt_tokens": getattr(llm, "prompt_tokens", 0), "completion_tokens": getattr(llm, "completion_tokens", 0),
+        "cache_hits": getattr(llm, "cache_hits", 0), "budget": args.token_budget or None, "meter": METER.snapshot(),
+    }
+    payload = {**result.to_dict(), "llm": usage}
     (out / "transcript.md").write_text(_transcript(args.task, result, llm.settings.model), encoding="utf-8")
-    (out / "result.json").write_text(json.dumps(result.to_dict(), indent=2, ensure_ascii=False), encoding="utf-8")
-    print(f"[+] {result.stopped}: {len(result.steps)} step(s), {llm.calls} LLM call(s), {llm.total_tokens:,} tokens")
+    (out / "result.json").write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+    budget = f" / budget {args.token_budget:,}" if args.token_budget else ""
+    print(f"[+] {result.stopped}: {len(result.steps)} step(s), {usage['calls']} LLM call(s), "
+          f"{usage['tokens']:,} tokens{budget}, {usage['cache_hits']} cache hit(s)")
     print(f"[+] answer: {result.answer or '(none)'}")
     print(f"[+] transcript: {out / 'transcript.md'}")
     print(f"[+] trace: {args.trace}")
-    return 0
+    # 0 = answered; 6 = ran out of steps or budget (a transcript exists but no conclusion); 3/4 = could not start.
+    return 0 if result.stopped == "final" else 6

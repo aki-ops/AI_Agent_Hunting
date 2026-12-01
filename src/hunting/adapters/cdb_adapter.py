@@ -49,7 +49,9 @@ class CdbAdapter:
 
     def __init__(self, db_path: str = ":memory:") -> None:
         self.db_path = db_path
-        self._conn = sqlite3.connect(db_path)
+        # The harness runs each tool under a time limit, i.e. in a worker thread, while the connection is created
+        # here. Calls are serialised (one tool at a time), so sharing the connection across threads is safe.
+        self._conn = sqlite3.connect(db_path, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         self._init_schema()
 

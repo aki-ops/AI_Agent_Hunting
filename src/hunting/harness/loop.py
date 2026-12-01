@@ -4,7 +4,8 @@ This is deliberately *not* a hunting agent yet. It knows nothing about SPL, inde
 
 * hand the model a small, explicit tool contract (one JSON object per step),
 * validate the call, run it, and feed the observation back,
-* stop on a final answer, on a step cap, or when the model repeats itself,
+* run each tool under a time limit, so one slow tool cannot hold the run,
+* stop on a final answer, on a step cap, on a spent budget, or when the model repeats itself,
 * keep every step in a transcript and append a trace line per tool call.
 
 The tools are the caller's job, so the same loop serves M-LTH (the model leads the hunt) and any later
@@ -12,6 +13,7 @@ function; nothing in this package imports the rest of the project.
 """
 from __future__ import annotations
 
+import concurrent.futures
 import json
 import time
 from dataclasses import dataclass, field
@@ -30,6 +32,7 @@ class Tool:
     parameters: dict[str, str]
     run: Callable[[dict[str, Any]], Any]
     read_only: bool = True  # a hint for the plan/report; the harness itself never assumes it
+    timeout_s: float | None = None  # per-tool override of the harness limit
 
 
 class ToolRegistry:
@@ -139,6 +142,8 @@ class Harness:
         system: str = SYSTEM,
         trace_file: str | Path | None = None,
         max_observation_chars: int = MAX_OBSERVATION_CHARS,
+        tool_timeout_s: float = 60.0,
+        budget_error: type[BaseException] | None = None,
     ) -> None:
         self.llm = llm
         self.tools = tools if isinstance(tools, ToolRegistry) else ToolRegistry(tools)
@@ -147,6 +152,10 @@ class Harness:
         self.system = system
         self.trace_file = Path(trace_file) if trace_file else None
         self.max_observation_chars = max_observation_chars
+        self.tool_timeout_s = tool_timeout_s
+        # The harness does not import the LLM layer, so the caller names the exception that means "spent budget";
+        # it then stops as "budget" instead of the generic "llm_error".
+        self.budget_error = budget_error
 
     # -- prompt -------------------------------------------------------------------------
     def _prompt(self, task: str, steps: list[Step], complaint: str = "") -> str:
@@ -191,18 +200,50 @@ class Harness:
             return None, f"unexpected argument(s) for {tool}: {', '.join(extra)}"
         return Step(n=0, raw=raw, thought=thought, tool=tool, args=args), ""
 
+    def _call_tool(self, tool: Tool, args: dict[str, Any]) -> tuple[Any, str]:
+        """Run one tool under a time limit. -> (value, error_text).
+
+        The limit cannot kill a running function (a blocking SQLite query keeps going), but the loop is not held
+        hostage by it, which is what a harness must guarantee.
+        """
+        limit = tool.timeout_s if tool.timeout_s is not None else self.tool_timeout_s
+        if not limit or limit <= 0:
+            try:
+                return tool.run(args), ""
+            except Exception as exc:
+                return None, f"ERROR: {type(exc).__name__}: {exc}"
+        def invoke() -> tuple[str, Any]:
+            """Catch inside the worker, so a tool raising TimeoutError is not mistaken for our own limit."""
+            try:
+                return "ok", tool.run(args)
+            except Exception as exc:
+                return "error", exc
+
+        pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+        try:
+            future = pool.submit(invoke)
+            try:
+                kind, payload = future.result(timeout=limit)
+            except concurrent.futures.TimeoutError:
+                return None, f"ERROR: timeout after {limit:g}s (the tool may still be running)"
+        finally:
+            pool.shutdown(wait=False)  # do not block on a tool that overran its limit
+        if kind == "error":
+            return None, f"ERROR: {type(payload).__name__}: {payload}"
+        return payload, ""
+
     def _run_tool(self, step: Step) -> None:
         tool = self.tools.get(step.tool or "")
         if tool is None:  # pragma: no cover - _parse already checked
             step.observation = "ERROR: unknown tool"
             return
         started = time.monotonic()
-        try:
-            value = tool.run(step.args)
+        value, error = self._call_tool(tool, step.args)
+        if error:
+            step.observation = error
+            step.error = error
+        else:
             step.observation = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)
-        except Exception as exc:  # a failing tool is an observation, not the end of the run
-            step.observation = f"ERROR: {type(exc).__name__}: {exc}"
-            step.error = step.observation
         if len(step.observation) > self.max_observation_chars:
             step.observation = step.observation[: self.max_observation_chars] + " …(truncated)"
         self._trace({"kind": "tool", "tool": step.tool, "args": step.args, "ok": not step.error,
@@ -231,8 +272,10 @@ class Harness:
                 try:
                     raw = self.llm(self._prompt(task, steps, complaint))
                 except Exception as exc:  # the LLM layer already retried and switched models
-                    self._trace({"kind": "llm_error", "step": n, "error": f"{type(exc).__name__}: {str(exc)[:200]}"})
-                    return HarnessResult(answer="", stopped="llm_error", steps=steps)
+                    spent = self.budget_error is not None and isinstance(exc, self.budget_error)
+                    self._trace({"kind": "budget" if spent else "llm_error", "step": n,
+                                 "error": f"{type(exc).__name__}: {str(exc)[:200]}"})
+                    return HarnessResult(answer="", stopped="budget" if spent else "llm_error", steps=steps)
                 step, complaint = self._parse(raw)
                 if step is not None:
                     break

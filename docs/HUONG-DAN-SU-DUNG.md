@@ -129,6 +129,8 @@ Kỳ vọng: `20 rules, 0 FAIL`. WARN là ghi chú chất lượng, không phả
 | `--task` | (bắt buộc) | câu hỏi cho model |
 | `--db` | `data/botsv1_eval.sqlite` | CDB để query |
 | `--max-steps` | 6 | số bước; bước cuối phải là `final` |
+| `--token-budget` | 0 (không trần) | chạm trần → `stopped=budget` (trần được kiểm **trước** mỗi lời gọi, nên một lời gọi có thể vượt) |
+| `--tool-timeout` | 60 | giây mỗi lời gọi tool; quá hạn → `ERROR: timeout`, vòng vẫn tiếp |
 | `--redact` | tắt | che host/user/IP trước khi gửi model |
 | `--trace` | `artifacts/traces/agent.jsonl` | trace từng bước và từng lời gọi tool |
 | `--out` | `artifacts/agent/<thời gian>` | nơi ghi `transcript.md` + `result.json` |
@@ -137,7 +139,9 @@ Hai tool model có thể gọi: `describe_data` (loại sự kiện, số dòng,
 
 Kỳ vọng của một lượt tốt: model xem dữ liệu → query → **đổi cách lọc khi rỗng** → trả lời kèm bằng chứng. Nếu chạm `max_steps`, `stopped=max_steps` và `answer` là suy nghĩ cuối (chưa phải kết luận).
 
-Chưa có (đang ở mức L2, xem báo cáo mục 7): trần token riêng cho lượt `agent`, timeout mỗi tool, tham số tuỳ chọn, và bộ đánh giá hành vi. Vì vậy kết luận của `agent` là **advisory**, luôn cần người đọc transcript.
+Mã thoát: `0` có kết luận (`final`), `6` hết bước hoặc hết ngân sách (có transcript nhưng chưa có kết luận), `2` thiếu CDB, `3` không dựng được LLM, `4` model không trả lời hợp lệ sau số lần sửa.
+
+Còn thiếu so với “đầy đủ” (báo cáo mục 7): nén quan sát, tham số tuỳ chọn, ép chính sách tool, bộ đánh giá hành vi. Kết luận của `agent` là **advisory**, luôn cần người đọc transcript.
 
 ### 7.2. Dùng như thư viện
 
@@ -188,6 +192,8 @@ Dữ liệu: `data/botsv1_eval.sqlite` (git-ignored). Dựng lại bằng `scrip
 | `check` báo WARN `P13` | gợi ý LLM không có chuỗi từ PoC | đúng bản chất, người duyệt xem kỹ |
 | `check` báo WARN `P5` | có từ trông như ngoại ngữ | thường là tên công cụ (`marshalsec`) — bỏ qua được |
 | `agent` dừng với `max_steps` | model chưa kịp kết luận | tăng `--max-steps`; prompt đã nhắc "bước cuối phải là final" |
+| `agent` dừng với `budget` | `--token-budget` quá nhỏ so với một lời gọi | tăng trần (một lời gọi cỡ 1–2k token) |
+| Tool báo `ERROR: timeout` | truy vấn chậm hơn `--tool-timeout` | tăng thời gian hoặc thu hẹp `where`/`limit`; lưu ý truy vấn cũ có thể vẫn đang chạy |
 | `agent` báo `query failed: no such column` | model dùng cột không tồn tại | xem `describe_data` trong transcript; bộ nhớ cache có thể giữ câu trả lời cũ |
 
 ## 10. Chạy test và đọc kết quả mẫu

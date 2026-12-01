@@ -156,6 +156,78 @@ def test_the_agent_command_runs_the_harness_and_writes_a_transcript(adapter, tmp
     assert payload["stopped"] == "final" and len(payload["steps"]) == 3
 
 
+def _scripted(monkeypatch, agent_cli, replies):
+    class Scripted:
+        def __init__(self):
+            self.calls = 0
+            self.total_tokens = 0
+            self.prompt_tokens = 0
+            self.completion_tokens = 0
+            self.cache_hits = 0
+            self.settings = type("S", (), {"model": "scripted"})()
+
+        def __call__(self, prompt, *a, **k):
+            reply = replies[min(self.calls, len(replies) - 1)]
+            self.calls += 1
+            self.prompt_tokens += 10
+            self.total_tokens += 10
+            return reply
+
+    built = Scripted()
+    monkeypatch.setattr(agent_cli, "build_llm", lambda *a, **k: built)
+    return built
+
+
+def test_the_agent_command_records_cost_and_budget(adapter, tmp_path: Path, monkeypatch):
+    from hunting import agent_cli
+
+    monkeypatch.setattr(agent_cli, "CdbAdapter", lambda path: adapter)
+    _scripted(monkeypatch, agent_cli, ['{"thought": "done", "final": "ok"}'])
+    db = tmp_path / "x.sqlite"
+    db.write_bytes(b"")
+    out = tmp_path / "run"
+    code = agent_cli.main(["--task", "t", "--db", str(db), "--out", str(out), "--token-budget", "5000"])
+    assert code == 0
+    usage = json.loads((out / "result.json").read_text(encoding="utf-8"))["llm"]
+    assert usage["budget"] == 5000 and usage["calls"] == 1 and usage["tokens"] == 10
+    assert usage["cache_hits"] == 0 and "meter" in usage
+
+
+def test_hitting_the_step_cap_is_reported_with_its_own_exit_code(adapter, tmp_path: Path, monkeypatch):
+    from hunting import agent_cli
+
+    monkeypatch.setattr(agent_cli, "CdbAdapter", lambda path: adapter)
+    _scripted(monkeypatch, agent_cli, ['{"thought": "again", "tool": "describe_data", "args": {}}'])
+    db = tmp_path / "x.sqlite"
+    db.write_bytes(b"")
+    code = agent_cli.main(["--task", "t", "--db", str(db), "--out", str(tmp_path / "r"), "--max-steps", "2"])
+    assert code == 6
+
+
+def test_a_spent_budget_is_reported_as_budget(adapter, tmp_path: Path, monkeypatch):
+    from hunting import agent_cli
+    from hunting.llm import TokenBudgetExceeded
+
+    monkeypatch.setattr(agent_cli, "CdbAdapter", lambda path: adapter)
+
+    def llm(prompt, *a, **k):
+        raise TokenBudgetExceeded("token budget 5 reached")
+
+    monkeypatch.setattr(agent_cli, "build_llm", lambda *a, **k: llm)
+    monkeypatch.setattr(llm, "settings", type("S", (), {"model": "m"})(), raising=False)
+    monkeypatch.setattr(llm, "calls", 1, raising=False)
+    monkeypatch.setattr(llm, "total_tokens", 5, raising=False)
+    monkeypatch.setattr(llm, "prompt_tokens", 5, raising=False)
+    monkeypatch.setattr(llm, "completion_tokens", 0, raising=False)
+    monkeypatch.setattr(llm, "cache_hits", 0, raising=False)
+    db = tmp_path / "x.sqlite"
+    db.write_bytes(b"")
+    out = tmp_path / "r"
+    code = agent_cli.main(["--task", "t", "--db", str(db), "--out", str(out), "--token-budget", "5"])
+    assert code == 6
+    assert json.loads((out / "result.json").read_text(encoding="utf-8"))["stopped"] == "budget"
+
+
 def test_the_agent_command_needs_a_database(tmp_path: Path):
     from hunting import agent_cli
 

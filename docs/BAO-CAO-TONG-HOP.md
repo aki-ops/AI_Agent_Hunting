@@ -2,7 +2,7 @@
 
 - **Trạng thái:** báo cáo hợp nhất (thay cho các bản rời trước đây)
 - **Nhánh:** `huy` · **Ngày:** 2026-11-23
-- **Kiểm thử tại thời điểm viết:** `pytest tests -q` → **263 passed**, `ruff check` sạch
+- **Kiểm thử tại thời điểm viết:** `pytest tests -q` → **269 passed**, `ruff check` sạch
 - **Tài liệu liên quan:** [`HUONG-DAN-SU-DUNG.md`](HUONG-DAN-SU-DUNG.md) (cách chạy), [`LUONG-HOAT-DONG.md`](LUONG-HOAT-DONG.md) (luồng + vị trí mã)
 
 ## 0. Quy ước trung thực
@@ -147,6 +147,7 @@ Chi tiết lệnh và transcript: `HUONG-DAN-SU-DUNG.md` mục 7.
 | Cắt im lặng | mất dấu vết không biết | `MAX_LITERALS`, `[:4]`, `[:14]` đều ghi `notes` |
 | P13 báo sai khi intel mỏng | truy vấn tiến trình bị coi là “không có chuỗi từ PoC” | truy vấn tiến trình sinh từ bảng họ sản phẩm được đặt `grounded=None` (đúng ý miễn trừ của P13) |
 | Repo có metadata nhưng **0 tệp** (hạn mức GitHub) | kế hoạch co lại mà không nói | `manual_todo` nêu rõ và nhắc đặt `GITHUB_TOKEN` |
+| SQLite dùng chéo thread (do H2) | tool chạy trong worker thread báo `check_same_thread` | `sqlite3.connect(..., check_same_thread=False)`; tool được gọi tuần tự nên an toàn |
 | Harness rời | không ai gọi | `main.py agent` + `tools.py` + `CdbAdapter.select_rows` (chỉ đọc, chặn câu lệnh thứ hai, kẹp `limit`) |
 
 ### 4.7. Chi phí và tốc độ
@@ -209,8 +210,8 @@ Chi tiết lệnh và transcript: `HUONG-DAN-SU-DUNG.md` mục 7.
 | 5 | Chịu lỗi LLM (retry, key, model) | Đủ | `llm.py::retry_async`, `rotate_key`, `switch_model` | — |
 | 6 | Tái lập phần LLM | Đủ | completion cache; 17,8s → 0,0s, cùng digest | chưa có replay transcript |
 | 7 | Trace từng bước và từng lời gọi | Đủ | `artifacts/traces/llm.jsonl`, `agent.jsonl` | chưa có tổng kết mỗi lượt, chưa xoay vòng |
-| 8 | Ngân sách token **mỗi lượt agent** | **Thiếu** | `METER` có, nhưng `agent_cli` không đặt trần | `--token-budget` cho `agent`, in chi phí |
-| 9 | Trần thời gian **mỗi tool** | **Thiếu** | chỉ có trần cho lời gọi LLM | timeout + huỷ tool chậm |
+| 8 | Ngân sách token **mỗi lượt agent** | Đủ (H1) | `agent --token-budget`, chạm trần → `stopped=budget`, khối `llm` trong `result.json` | — |
+| 9 | Trần thời gian **mỗi tool** | Đủ (H2) | `--tool-timeout` (và `Tool.timeout_s`); quá hạn → `ERROR: timeout`, vòng tiếp tục | chưa **giết** được truy vấn đang chạy (chỉ không chờ nó) |
 | 10 | Kiểm kết quả tool + lỗi có kiểu | Một phần | lỗi thành `ERROR: ...` | schema kết quả, mã lỗi |
 | 11 | Tham số tuỳ chọn | **Thiếu** | `args` phải khớp chính xác khoá khai báo | `required: [...]` |
 | 12 | Nén quan sát | Một phần | cắt 2000 ký tự | tóm tắt theo số dòng thay vì cắt thô |
@@ -227,13 +228,12 @@ Chi tiết lệnh và transcript: `HUONG-DAN-SU-DUNG.md` mục 7.
 | Cache completion + trace mỗi lời gọi | `4400909` |
 | Harness nền (loop, tool registry, sửa lời gọi) | `d6d81b0` |
 | Nối `main.py agent`, tool CDB, `conventions.py`, ghi chú khi cắt, P13/0-tệp | `16caf72` |
+| Trần token mỗi lượt `agent` + trần thời gian mỗi tool (H1, H2) | commit này |
 
 ### 7.4. Việc còn lại để thành harness hoàn chỉnh
 
 | Mã | Việc | Vì sao | Nghiệm thu | Công |
 |---|---|---|---|---|
-| **H1** | `--token-budget` cho `agent`, in dòng chi phí | lượt agent có thể tốn hơn `plan` mà không có trần | chạm trần → dừng, ghi `stopped=budget`; có số token trong output | 2h |
-| **H2** | Timeout mỗi tool + huỷ | một truy vấn SQLite chậm treo cả lượt | tool quá hạn → `ERROR: timeout`, vòng tiếp tục | 3h |
 | **H3** | `required` args + schema kết quả | tool thật có tham số tuỳ chọn; kết quả cần kiểm | khai báo `required`, thiếu khoá tuỳ chọn vẫn chạy | 4h |
 | **H4** | Nén quan sát theo ngữ nghĩa | 200 dòng JSON phình prompt, tốn token | tóm tắt: `n` dòng + 10 dòng mẫu + `GROUP BY` gợi ý; đo token giảm ≥ 30% | 1 ngày |
 | **H5** | Ép chính sách tool | `read_only` hiện chỉ là nhãn | tool ghi ngoài allowlist bị từ chối; test | 4h |
@@ -242,7 +242,7 @@ Chi tiết lệnh và transcript: `HUONG-DAN-SU-DUNG.md` mục 7.
 | **H8** | Nhiều tool mỗi bước | đỡ vòng lặp, rẻ hơn | `{"tools":[...]}` chạy tuần tự, trace như cũ | 1 ngày |
 | **H9** | Chạy hàng loạt | săn nhiều giả thuyết | `agent --tasks-file f.jsonl`, có tổng kết | 1 ngày |
 
-Thứ tự đề nghị: **H1 → H2 → H4 → H6** (vận hành + đo), rồi H3, H5, H7–H9.
+Đã xong: **H1, H2**. Thứ tự đề nghị tiếp: **H4 → H6** (nén quan sát + bộ đánh giá), rồi H3, H5, H7–H9.
 
 ### 7.5. Điều kiện tuyên bố "harness hoàn chỉnh"
 

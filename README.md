@@ -147,7 +147,7 @@ Vận hành LLM (đều tuỳ chọn):
 M-LTH — harness đã nối với tool chỉ đọc trên CDB (dùng như lệnh):
 
 ```bash
-python main.py agent --task "was host X attacked on 2016-08-10?" --redact --max-steps 6
+python main.py agent --task "was host X attacked on 2016-08-10?" --redact --max-steps 6 --token-budget 20000
 # -> artifacts/agent/<thời gian>/transcript.md + result.json, trace ở artifacts/traces/agent.jsonl
 ```
 

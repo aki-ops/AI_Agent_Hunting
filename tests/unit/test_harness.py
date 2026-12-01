@@ -129,6 +129,44 @@ def test_every_step_and_tool_call_is_traced(tmp_path: Path):
     assert all(r["agent"] == "harness" for r in rows)
 
 
+def test_a_slow_tool_times_out_and_the_loop_continues():
+    import time as _time
+
+    def slow(args):
+        _time.sleep(0.4)
+        return "too late"
+
+    llm = Scripted('{"thought": "a", "tool": "slow", "args": {}}', '{"thought": "b", "final": "gave up on the tool"}')
+    result = Harness(llm, [Tool("slow", "Sleeps.", {}, slow)], tool_timeout_s=0.05).run("task")
+    assert result.steps[0].error.startswith("ERROR: timeout")
+    assert result.stopped == "final"  # the harness itself did not hang
+
+
+def test_a_tool_can_set_its_own_limit():
+    import time as _time
+
+    llm = Scripted('{"thought": "a", "tool": "slow", "args": {}}', '{"thought": "b", "final": "ok"}')
+    tool = Tool("slow", "Sleeps.", {}, lambda args: _time.sleep(0.3) or "late", timeout_s=0.02)
+    result = Harness(llm, [tool], tool_timeout_s=30).run("task")
+    assert "timeout after 0.02s" in result.steps[0].observation
+
+
+def test_a_budget_error_stops_as_budget_not_as_llm_error():
+    class Spent(RuntimeError):
+        pass
+
+    calls = {"n": 0}
+
+    def llm(prompt, *a, **k):
+        calls["n"] += 1
+        if calls["n"] == 2:
+            raise Spent("token budget 100 reached")
+        return '{"thought": "a", "tool": "now", "args": {}}'
+
+    result = Harness(llm, [_clock()], budget_error=Spent).run("task")
+    assert result.stopped == "budget" and len(result.steps) == 1
+
+
 def test_the_registry_refuses_duplicate_names():
     registry = ToolRegistry([_clock()])
     with pytest.raises(ValueError, match="duplicate"):
