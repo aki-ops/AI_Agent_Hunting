@@ -211,6 +211,7 @@ class Harness:
         require_read_only: bool = True,
         max_prompt_chars: int = MAX_PROMPT_CHARS,
         keep_recent_steps: int = KEEP_RECENT_STEPS,
+        state_file: str | Path | None = None,
     ) -> None:
         self.llm = llm
         registry = tools if isinstance(tools, ToolRegistry) else ToolRegistry(tools)
@@ -224,6 +225,7 @@ class Harness:
         self.sample_rows = max(1, sample_rows)
         self.max_prompt_chars = max(1000, max_prompt_chars)
         self.keep_recent_steps = max(1, keep_recent_steps)
+        self.state_file = Path(state_file) if state_file else None
         # The harness does not import the LLM layer, so the caller names the exception that means "spent budget";
         # it then stops as "budget" instead of the generic "llm_error".
         self.budget_error = budget_error
@@ -393,11 +395,52 @@ class Harness:
         except OSError:
             pass
 
+    # -- run state: a run that stops can be continued, not thrown away ----------------------
+    def _load_state(self, task: str) -> list[Step]:
+        """Steps from a previous attempt at the *same* task; anything else starts a fresh run."""
+        if self.state_file is None:
+            return []
+        try:
+            data = json.loads(self.state_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return []
+        if not isinstance(data, dict) or data.get("task") != task:
+            return []
+        steps: list[Step] = []
+        for raw in data.get("steps") or []:
+            if not isinstance(raw, dict):
+                continue
+            steps.append(Step(
+                n=int(raw.get("n") or len(steps) + 1), raw=str(raw.get("raw") or ""),
+                thought=str(raw.get("thought") or ""), tool=raw.get("tool"),
+                args=raw.get("args") or {}, observation=str(raw.get("observation") or ""),
+                error=str(raw.get("error") or ""), error_code=str(raw.get("error_code") or ""),
+            ))
+        return steps
+
+    def _save_state(self, task: str, steps: list[Step], stopped: str) -> None:
+        if self.state_file is None:
+            return
+        try:
+            self.state_file.parent.mkdir(parents=True, exist_ok=True)
+            self.state_file.write_text(json.dumps({
+                "task": task, "stopped": stopped, "updated_at": round(time.time(), 3),
+                "steps": [step.to_dict() for step in steps],
+            }, ensure_ascii=False, indent=1), encoding="utf-8")
+        except OSError:
+            pass
+
     # -- the loop -----------------------------------------------------------------------
     def run(self, task: str) -> HarnessResult:
-        """Bounded loop: ask -> parse (repair at most ``attempts``) -> call -> observe -> repeat."""
-        steps: list[Step] = []
-        for n in range(1, self.max_steps + 1):
+        """Bounded loop: ask -> parse (repair at most ``attempts``) -> call -> observe -> repeat.
+
+        With ``state_file`` the steps are written after every turn, and a later run of the same task continues
+        from them: a run stopped by the step cap or by a spent budget is not lost.
+        """
+        steps: list[Step] = self._load_state(task)
+        if steps:
+            self._trace({"kind": "resume", "steps": len(steps)})
+        for n in range(len(steps) + 1, self.max_steps + 1):
             step: Step | None = None
             complaint = ""
             for _ in range(self.attempts):
@@ -407,7 +450,9 @@ class Harness:
                     spent = self.budget_error is not None and isinstance(exc, self.budget_error)
                     self._trace({"kind": "budget" if spent else "llm_error", "step": n,
                                  "error": f"{type(exc).__name__}: {str(exc)[:200]}"})
-                    return HarnessResult(answer="", stopped="budget" if spent else "llm_error", steps=steps)
+                    stopped = "budget" if spent else "llm_error"
+                    self._save_state(task, steps, stopped)
+                    return HarnessResult(answer="", stopped=stopped, steps=steps)
                 step, complaint = self._parse(raw)
                 if step is not None:
                     break
@@ -418,6 +463,7 @@ class Harness:
             if step.tool is None:  # a final answer
                 steps.append(step)
                 self._trace({"kind": "final", "step": n, "thought": step.thought, "answer_chars": len(step.observation)})
+                self._save_state(task, steps, "final")
                 return HarnessResult(answer=step.observation, stopped="final", steps=steps,
                                      trace_path=str(self.trace_file or ""))
 
@@ -428,6 +474,8 @@ class Harness:
                 self._run_tool(step)
             steps.append(step)
             self._trace({"kind": "step", "step": n, "thought": step.thought, "tool": step.tool})
+            self._save_state(task, steps, "running")
 
+        self._save_state(task, steps, "max_steps")
         return HarnessResult(answer=steps[-1].thought if steps else "", stopped="max_steps", steps=steps,
                              trace_path=str(self.trace_file or ""))

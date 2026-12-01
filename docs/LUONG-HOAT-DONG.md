@@ -98,6 +98,7 @@ flowchart TD
 | 10 | Người duyệt ghi quyết định | `agent_cli.py::main` → `human_review` trong `result.json` |
 | 9 | Trace tool/step/final | `harness/loop.py::Harness._trace` |
 | 10 | Ghi bằng chứng | `agent_cli.py::_write_run` → `transcript.md`, `result.json`; batch thêm `_summary` → `summary.md` |
+| 10b | Lưu/tiếp tục lượt chạy | `harness/loop.py::Harness._load_state`, `_save_state`; CLI: `--resume`, `agent_cli.py::_finished_row` |
 
 Mức hoàn chỉnh của luồng này và các việc còn lại: xem `BAO-CAO-TONG-HOP.md` mục 7 (bảng H1–H9, điều kiện tuyên bố xong).
 

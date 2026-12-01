@@ -45,6 +45,8 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--redact", action="store_true", help="mask host/user/IP before they leave for the model")
     p.add_argument("--trace", default="artifacts/traces/agent.jsonl", help="trace file for steps and tool calls")
     p.add_argument("--out", help="output directory [default: artifacts/agent/<UTC time>]")
+    p.add_argument("--resume", action="store_true",
+                   help="continue the run in --out where it stopped; finished batch tasks are skipped")
     p.add_argument("--reviewer", help="the person who reviewed the answers; recorded in result.json")
     p.add_argument("--decision", choices=("accepted", "rejected", "needs_more"), help="that person's decision")
     p.add_argument("--decision-note", default="", help="why, in the reviewer's words")
@@ -133,6 +135,18 @@ def _write_run(directory: Path, task: str, result, usage: dict[str, Any], review
     return payload
 
 
+def _finished_row(directory: Path, task_id: str) -> dict[str, Any] | None:
+    """A batch task that already ended with a final answer, read back from its result.json."""
+    try:
+        payload = json.loads((directory / "result.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if payload.get("stopped") != "final":
+        return None
+    return {"id": task_id, "stopped": "final", "steps": len(payload.get("steps") or []),
+            "tokens": (payload.get("llm") or {}).get("tokens", 0), "answer": payload.get("answer") or ""}
+
+
 def _summary(rows: list[dict[str, Any]], model: str) -> str:
     answered = [row for row in rows if row["stopped"] == "final"]
     lines = [
@@ -180,9 +194,13 @@ def main(argv: list[str] | None = None) -> int:
 
     def run_one(directory: Path | None, question: str) -> tuple[Any, dict[str, Any]]:
         METER.begin(args.token_budget or None)  # the budget is per task
+        state = (directory / "state.json") if directory is not None else None
+        if state is not None and not args.resume and state.exists():
+            state.unlink()  # a fresh run must not silently continue an older one
         harness = Harness(
             llm, tools, max_steps=args.max_steps, trace_file=args.trace,
             tool_timeout_s=args.tool_timeout, sample_rows=args.sample_rows, budget_error=TokenBudgetExceeded,
+            state_file=state,
         )
         result = harness.run(question)
         usage = _usage(args, llm)
@@ -213,8 +231,15 @@ def main(argv: list[str] | None = None) -> int:
     # --- batch ----------------------------------------------------------------------------
     rows: list[dict[str, Any]] = []
     for task_id, question in batch:
+        directory = out / task_id
+        if args.resume:
+            done = _finished_row(directory, task_id)
+            if done is not None:
+                rows.append(done)
+                print(f"[=] {task_id}: already finished ({done['stopped']}), skipped")
+                continue
         try:
-            result, usage = run_one(out / task_id, question)
+            result, usage = run_one(directory, question)
         except HarnessError as exc:
             print(f"[-] {task_id}: {exc}", file=sys.stderr)
             rows.append({"id": task_id, "stopped": "no_step", "steps": 0, "tokens": 0, "answer": ""})

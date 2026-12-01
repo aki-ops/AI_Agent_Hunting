@@ -323,6 +323,45 @@ def test_the_command_needs_a_task_or_a_file(adapter, tmp_path: Path, monkeypatch
     assert agent_cli.main(["--db", str(db)]) == 2
 
 
+def test_the_agent_command_resumes_a_run_that_stopped_at_the_step_cap(adapter, tmp_path: Path, monkeypatch):
+    from hunting import agent_cli
+
+    monkeypatch.setattr(agent_cli, "CdbAdapter", lambda path: adapter)
+    llm = _scripted(monkeypatch, agent_cli,
+                    ['{"thought": "look", "tool": "describe_data", "args": {}}',
+                     '{"thought": "done", "final": "finished after resume"}'])
+    db = tmp_path / "x.sqlite"
+    db.write_bytes(b"")
+    out = tmp_path / "run"
+    assert agent_cli.main(["--task", "t", "--db", str(db), "--out", str(out), "--max-steps", "1"]) == 6
+    assert (out / "state.json").exists()
+
+    assert agent_cli.main(["--task", "t", "--db", str(db), "--out", str(out),
+                           "--max-steps", "2", "--resume"]) == 0
+    payload = json.loads((out / "result.json").read_text(encoding="utf-8"))
+    assert payload["stopped"] == "final" and len(payload["steps"]) == 2
+    assert payload["answer"] == "finished after resume"
+    assert llm.calls == 2
+
+
+def test_a_batch_resume_skips_tasks_that_already_finished(adapter, tmp_path: Path, monkeypatch):
+    from hunting import agent_cli
+
+    monkeypatch.setattr(agent_cli, "CdbAdapter", lambda path: adapter)
+    llm = _scripted(monkeypatch, agent_cli, ['{"thought": "done", "final": "ok"}'])
+    db = tmp_path / "x.sqlite"
+    db.write_bytes(b"")
+    tasks = tmp_path / "tasks.jsonl"
+    tasks.write_text('{"id": "one", "question": "q1"}\n', encoding="utf-8")
+    out = tmp_path / "batch"
+    assert agent_cli.main(["--tasks-file", str(tasks), "--db", str(db), "--out", str(out)]) == 0
+    calls_after_first = llm.calls
+
+    assert agent_cli.main(["--tasks-file", str(tasks), "--db", str(db), "--out", str(out), "--resume"]) == 0
+    assert llm.calls == calls_after_first  # nothing was asked again
+    assert json.loads((out / "summary.json").read_text(encoding="utf-8"))["rows"][0]["stopped"] == "final"
+
+
 def test_the_agent_command_needs_a_database(tmp_path: Path):
     from hunting import agent_cli
 

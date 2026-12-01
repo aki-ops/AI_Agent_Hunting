@@ -135,6 +135,7 @@ Kỳ vọng: `20 rules, 0 FAIL`. WARN là ghi chú chất lượng, không phả
 | `--reviewer NAME` | (trống) | người duyệt câu trả lời; ghi `human_review` (reviewer, at) vào `result.json` |
 | `--decision`, `--decision-note` | (trống) | `accepted` / `rejected` / `needs_more` + lý do của người duyệt |
 | `--tasks-file FILE` | — | chạy hàng loạt: JSONL một `{"id","question"}` mỗi dòng; mỗi task một thư mục con + `summary.md` |
+| `--resume` | tắt | tiếp tục lượt đã dừng trong `--out` (đọc `state.json`); trong batch thì **bỏ qua task đã có `final`** |
 | `--redact` | tắt | che host/user/IP trước khi gửi model |
 | `--trace` | `artifacts/traces/agent.jsonl` | trace từng bước và từng lời gọi tool |
 | `--out` | `artifacts/agent/<thời gian>` | nơi ghi `transcript.md` + `result.json` |
@@ -156,7 +157,16 @@ Còn thiếu so với “đầy đủ” (báo cáo mục 7): nén quan sát, th
 
 Định dạng mỗi dòng: `{"id": "web-source", "question": "..."}` (hoặc khoá `task`). `id` không được chứa `/`. Ngân sách token tính **mỗi task**; mã thoát `0` khi mọi task có `final`, `6` khi có task hết bước/hết ngân sách, `2` khi tệp sai (từ chối **trước** khi chạy task nào).
 
-### 7.3. Đánh giá hành vi của agent
+### 7.3. Chạy tiếp một lượt đã dừng
+
+```bash
+python main.py agent --task "..." --max-steps 2 --out artifacts/run1        # dừng vì hết bước
+python main.py agent --task "..." --max-steps 5 --out artifacts/run1 --resume  # làm tiếp từ bước 3
+```
+
+Mỗi lượt ghi `state.json` sau **từng bước** (task, các bước, trạng thái). Chạy lại cùng task với `--resume` thì tiếp tục từ đó, prompt có lại các bước cũ; task khác thì bắt đầu mới; tệp state hỏng thì bỏ qua, không chết. Không có `--resume` thì lần chạy mới xoá state cũ để không lặng lẽ nối vào lượt trước. Token của phần đã chạy trước không được tính lại (tiến trình mới).
+
+### 7.4. Đánh giá hành vi của agent
 
 ```bash
 .venv\Scripts\python.exe scripts/eval_agent.py --limit 3     # smoke test
@@ -167,7 +177,7 @@ Bộ task ở `eval/agent-tasks.jsonl` (11 task): đếm dòng theo `event_id`, 
 
 Kết quả mẫu: `results/agent-eval-2026-12-01/` (11/11, 3,09 bước, 4.982 token/task).
 
-### 7.4. Dùng như thư viện
+### 7.5. Dùng như thư viện
 
 ```python
 from hunting.harness import Harness, Tool

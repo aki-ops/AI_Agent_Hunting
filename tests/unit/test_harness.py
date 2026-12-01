@@ -333,6 +333,53 @@ def test_the_same_task_with_a_warm_cache_gives_the_same_transcript(monkeypatch, 
     assert replace(settings, model="a") == settings
 
 
+# --- H7: run state and resume ------------------------------------------------------------
+
+def test_state_is_written_after_every_step(tmp_path: Path):
+    state = tmp_path / "state.json"
+    llm = Scripted('{"thought": "a", "tool": "now", "args": {}}', '{"thought": "b", "final": "done"}')
+    Harness(llm, [_clock()], state_file=state).run("task")
+    saved = json.loads(state.read_text(encoding="utf-8"))
+    assert saved["task"] == "task" and saved["stopped"] == "final"
+    assert [step["n"] for step in saved["steps"]] == [1, 2]
+
+
+def test_a_run_that_stopped_at_the_cap_continues_where_it_left_off(tmp_path: Path):
+    state = tmp_path / "state.json"
+    first = Harness(Scripted('{"thought": "a", "tool": "now", "args": {}}'), [_clock()],
+                    max_steps=1, state_file=state).run("task")
+    assert first.stopped == "max_steps" and len(first.steps) == 1
+
+    seen: list[str] = []
+
+    class Second:
+        def __call__(self, prompt, *a, **k):
+            seen.append(prompt)
+            return '{"thought": "b", "final": "finished after the resume"}'
+
+    resumed = Harness(Second(), [_clock()], max_steps=3, state_file=state).run("task")
+    assert resumed.stopped == "final" and len(resumed.steps) == 2
+    assert resumed.answer == "finished after the resume"
+    assert "observation: 2026-11-23T00:00:00Z" in seen[0]  # the earlier step came back as context
+    assert json.loads(state.read_text(encoding="utf-8"))["stopped"] == "final"
+
+
+def test_a_different_task_starts_fresh(tmp_path: Path):
+    state = tmp_path / "state.json"
+    Harness(Scripted('{"thought": "a", "tool": "now", "args": {}}'), [_clock()],
+            max_steps=1, state_file=state).run("first task")
+    result = Harness(Scripted('{"thought": "b", "final": "new answer"}'), [_clock()],
+                     max_steps=3, state_file=state).run("second task")
+    assert len(result.steps) == 1 and result.answer == "new answer"
+
+
+def test_a_corrupt_state_file_does_not_stop_the_run(tmp_path: Path):
+    state = tmp_path / "state.json"
+    state.write_text("{not json", encoding="utf-8")
+    result = Harness(Scripted('{"thought": "a", "final": "ok"}'), [_clock()], state_file=state).run("task")
+    assert result.answer == "ok"
+
+
 def test_the_registry_refuses_duplicate_names():
     registry = ToolRegistry([_clock()])
     with pytest.raises(ValueError, match="duplicate"):
