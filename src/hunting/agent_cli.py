@@ -40,6 +40,7 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--token-budget", type=int, default=0, help="max LLM tokens per task; 0 = unlimited")
     p.add_argument("--tool-timeout", type=float, default=60.0, help="seconds allowed per tool call [default: 60]")
     p.add_argument("--sample-rows", type=int, default=10, help="rows of a long tool result shown to the model [default: 10]")
+    p.add_argument("--max-tools-per-step", type=int, default=4, help="tool calls allowed in one step [default: 4]")
     p.add_argument("--env", default=".env", help="env file with LLM_ENDPOINT, LLM_API_KEY, LLM_MODEL")
     p.add_argument("--model", help="override LLM_MODEL from the env file")
     p.add_argument("--redact", action="store_true", help="mask host/user/IP before they leave for the model")
@@ -97,11 +98,11 @@ def _transcript(task: str, result, model: str) -> str:
         lines.append(f"### Step {step.n}" + (" — final" if step.tool is None else f" — tool `{step.tool}`"))
         if step.thought:
             lines.append(f"- Thought: {step.thought}")
-        if step.tool:
-            lines.append(f"- Arguments: `{json.dumps(step.args, ensure_ascii=False)}`")
-            observation = f"```{step.observation[:800]}```"
-            if step.error_code:
-                observation += f" (`{step.error_code}`)"
+        for call in step.calls:
+            lines.append(f"- Call `{call.tool}` with `{json.dumps(call.args, ensure_ascii=False)}`")
+            observation = f"```{call.observation[:800]}```"
+            if call.error_code:
+                observation += f" (`{call.error_code}`)"
             lines.append(f"- Observation: {observation}")
         lines.append("")
     lines += ["> The model chose what to query; every query is read-only and bounded. A person reads the answer.", ""]
@@ -200,7 +201,7 @@ def main(argv: list[str] | None = None) -> int:
         harness = Harness(
             llm, tools, max_steps=args.max_steps, trace_file=args.trace,
             tool_timeout_s=args.tool_timeout, sample_rows=args.sample_rows, budget_error=TokenBudgetExceeded,
-            state_file=state,
+            state_file=state, max_tools_per_step=args.max_tools_per_step,
         )
         result = harness.run(question)
         usage = _usage(args, llm)

@@ -2,7 +2,7 @@
 
 - **Trạng thái:** báo cáo hợp nhất (thay cho các bản rời trước đây)
 - **Nhánh:** `huy` · **Ngày:** 2026-11-23
-- **Kiểm thử tại thời điểm viết:** `pytest tests -q` → **306 passed**, `ruff check` sạch
+- **Kiểm thử tại thời điểm viết:** `pytest tests -q` → **312 passed**, `ruff check` sạch
 - **Tài liệu liên quan:** [`HUONG-DAN-SU-DUNG.md`](HUONG-DAN-SU-DUNG.md) (cách chạy), [`LUONG-HOAT-DONG.md`](LUONG-HOAT-DONG.md) (luồng + vị trí mã)
 
 ## 0. Quy ước trung thực
@@ -215,7 +215,7 @@ phép chấm chấp nhận nhiều cách diễn đạt nên nó kiểm **sự ki
 | **L1 — vòng lặp** | model tự chọn bước tiếp qua tool | có `Harness.run`, sửa lời gọi hỏng, chặn gọi trùng, chặn số bước | **Đạt** |
 | **L2 — được dự án dùng** | có lệnh, có tool thật, có bằng chứng | `main.py agent` sinh transcript + trace, chạy trên CDB thật | **Đạt** (2026-11-23) |
 | **L3 — harness vận hành được** | chịu lỗi, có trần, tái lập, đo được, có người duyệt | xem 7.4 (H1–H6) + ba dòng 10/13/15 ở 7.2 | **Đạt** |
-| **L4 — điều phối** | nhiều task, nhiều tool/bước, chạy hàng loạt | xem 7.4 (H7–H9) | **Một phần** (chạy hàng loạt và resume xong; còn nhiều tool/bước) |
+| **L4 — điều phối** | nhiều task, nhiều tool/bước, chạy hàng loạt | xem 7.4 (H7–H9) | **Đạt** |
 
 ### 7.2. Ma trận năng lực
 
@@ -252,7 +252,8 @@ phép chấm chấp nhận nhiều cách diễn đạt nên nó kiểm **sự ki
 | Tham số tuỳ chọn + ép chính sách tool (H3, H5) | `d18d7cb` |
 | Lỗi tool có mã, kiểm kết quả, ngân sách prompt, người duyệt (đóng L3) | `3201501` |
 | Chạy hàng loạt bằng `--tasks-file` (H9) | `e351653` |
-| Lưu trạng thái lượt chạy + `--resume` (H7) | commit này |
+| Lưu trạng thái lượt chạy + `--resume` (H7) | `c9cda51` |
+| Nhiều tool trong một bước (H8) | commit này |
 
 ### 7.4. Việc còn lại để thành harness hoàn chỉnh
 
@@ -263,10 +264,10 @@ phép chấm chấp nhận nhiều cách diễn đạt nên nó kiểm **sự ki
 
 
 
-| **H8** | Nhiều tool mỗi bước | đỡ vòng lặp, rẻ hơn | `{"tools":[...]}` chạy tuần tự, trace như cũ | 1 ngày |
 
 
-Đã xong: **H1–H7 và H9**. Còn lại: **H8** (nhiều tool mỗi bước).
+
+Đã xong **H1–H9**: không còn việc nào trong bảng này.
 
 ### 7.5. Điều kiện tuyên bố "harness hoàn chỉnh"
 

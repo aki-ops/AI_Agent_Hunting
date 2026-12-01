@@ -91,7 +91,7 @@ flowchart TD
 | 5 | Vòng lặp có chặn | `src/hunting/harness/loop.py::Harness.run` |
 | 6 | Ghép prompt (kèm "bước n/N") | `harness/loop.py::Harness._prompt` |
 | 7 | Kiểm một bước JSON | `harness/loop.py::Harness._parse` |
-| 8 | Chạy tool có trần thời gian, lỗi/timeout thành quan sát | `harness/loop.py::Harness._call_tool`, `_run_tool` |
+| 8 | Chạy tool có trần thời gian, lỗi/timeout thành quan sát | `harness/loop.py::Harness._call_tool`, `_run_calls` (mỗi bước có thể nhiều lời gọi) |
 | 8b | Nén kết quả theo cấu trúc | `harness/loop.py::compact` (list dài → `_count` + `_sample`) |
 | 8c | Kiểm kết quả tool, lỗi có mã | `harness/loop.py::Harness._call_tool`, `ToolError`, `Tool.check` |
 | 8d | Giữ prompt trong ngân sách | `harness/loop.py::Harness._prompt` (`max_prompt_chars`, rút gọn quan sát cũ) |

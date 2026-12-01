@@ -380,6 +380,65 @@ def test_a_corrupt_state_file_does_not_stop_the_run(tmp_path: Path):
     assert result.answer == "ok"
 
 
+# --- H8: several tool calls in one step ---------------------------------------------------
+
+def test_one_step_can_call_two_independent_tools():
+    calls: list[str] = []
+    tools = [
+        Tool("a", "First.", {}, lambda args: calls.append("a") or "from a"),
+        Tool("b", "Second.", {}, lambda args: calls.append("b") or "from b"),
+    ]
+    llm = Scripted('{"thought": "both", "tools": [{"tool": "a"}, {"tool": "b"}]}',
+                   '{"thought": "done", "final": "ok"}')
+    result = Harness(llm, tools).run("task")
+    assert calls == ["a", "b"]  # run in order
+    assert len(result.steps) == 2  # but it is one step
+    assert "[a] from a" in result.steps[0].observation and "[b] from b" in result.steps[0].observation
+    assert [call.tool for call in result.steps[0].calls] == ["a", "b"]
+
+
+def test_each_call_in_a_step_is_validated():
+    llm = Scripted('{"thought": "x", "tools": [{"tool": "nope"}]}', '{"thought": "ok", "final": "done"}')
+    result = Harness(llm, [_clock()], attempts=2).run("task")
+    assert result.answer == "done"
+    assert "tools[1]: unknown tool" in llm.prompts[1]
+
+
+def test_a_step_may_not_mix_tool_and_tools():
+    llm = Scripted('{"thought": "x", "tool": "now", "tools": [{"tool": "now"}]}',
+                   '{"thought": "ok", "final": "done"}')
+    result = Harness(llm, [_clock()], attempts=2).run("task")
+    assert result.answer == "done" and "not both" in llm.prompts[1]
+
+
+def test_too_many_calls_in_one_step_is_a_complaint():
+    llm = Scripted('{"thought": "x", "tools": [{"tool": "now"}, {"tool": "now"}]}',
+                   '{"thought": "ok", "final": "done"}')
+    result = Harness(llm, [_clock()], attempts=2, max_tools_per_step=1).run("task")
+    assert result.answer == "done" and "at most 1 tool calls per step" in llm.prompts[1]
+
+
+def test_a_repeat_within_one_step_is_not_run_twice():
+    runs: list[int] = []
+    tool = Tool("t", "Counts.", {}, lambda args: runs.append(1) or "once")
+    llm = Scripted('{"thought": "x", "tools": [{"tool": "t"}, {"tool": "t"}]}',
+                   '{"thought": "ok", "final": "done"}')
+    result = Harness(llm, [tool]).run("task")
+    assert len(runs) == 1  # the second identical call reuses the observation
+    assert "NOTE: same tool and arguments" in result.steps[0].calls[1].observation
+    assert "[t] once" in result.steps[0].observation  # two calls, so the block names each tool
+
+
+def test_a_multi_call_step_is_traced_call_by_call(tmp_path: Path):
+    trace = tmp_path / "t.jsonl"
+    echo = Tool("echo", "Repeat.", {"value": "text"}, lambda args: args["value"])
+    llm = Scripted('{"thought": "x", "tools": [{"tool": "now"}, {"tool": "echo", "args": {"value": "v"}}]}',
+                   '{"thought": "ok", "final": "done"}')
+    Harness(llm, [_clock(), echo], trace_file=trace).run("task")
+    kinds = [json.loads(line)["kind"] for line in trace.read_text(encoding="utf-8").splitlines()]
+    assert kinds == ["tool", "tool", "step", "final"]
+
+
 def test_the_registry_refuses_duplicate_names():
     registry = ToolRegistry([_clock()])
     with pytest.raises(ValueError, match="duplicate"):

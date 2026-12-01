@@ -22,6 +22,7 @@ from typing import Any, Callable
 
 MAX_OBSERVATION_CHARS = 2000
 MAX_SAMPLE_ROWS = 10  # long lists are shown by count + a sample, not by dumping every element
+MAX_TOOLS_PER_STEP = 4  # calls a single step may make; keeps one turn from becoming a whole hunt
 MAX_PROMPT_CHARS = 24000  # older steps are shortened before this is exceeded
 KEEP_RECENT_STEPS = 4  # steps that keep their full observation when the prompt has to shrink
 
@@ -102,12 +103,14 @@ class ToolRegistry:
 
 SYSTEM = """You are a careful analyst that works in steps and may use the tools listed below.
 
-Reply with EXACTLY ONE JSON object and nothing else, in one of these two shapes:
+Reply with EXACTLY ONE JSON object and nothing else, in one of these shapes:
   {"thought": "why, in one sentence", "tool": "<tool name>", "args": {<arguments>}}
+  {"thought": "why, in one sentence", "tools": [{"tool": "<name>", "args": {...}}, ...]}
   {"thought": "why, in one sentence", "final": "<the answer>"}
 
 Rules
-- One tool per step. Arguments must be a JSON object whose keys are in the tool's argument list.
+- Arguments must be a JSON object whose keys are in the tool's argument list; optional keys may be left out.
+- Use "tools" only for calls that do not depend on each other; put a dependent call in the next step, not both keys in one reply.
 - Use the observation from the previous step; do not call the same tool with the same arguments twice in a row.
 - If a tool answers ERROR, adapt: change the arguments or explain the limit in your final answer.
 - Stop with "final" as soon as you can answer. Never invent values a tool did not return.
@@ -145,19 +148,36 @@ class HarnessError(ValueError):
 
 
 @dataclass
-class Step:
-    n: int
-    raw: str
-    thought: str = ""
-    tool: str | None = None
+class Call:
+    """One tool call inside a step; a step may make several (H8)."""
+
+    tool: str
     args: dict[str, Any] = field(default_factory=dict)
     observation: str = ""
     error: str = ""
     error_code: str = ""
 
     def to_dict(self) -> dict[str, Any]:
+        return {"tool": self.tool, "args": self.args, "observation": self.observation,
+                "error": self.error, "error_code": self.error_code}
+
+
+@dataclass
+class Step:
+    n: int
+    raw: str
+    thought: str = ""
+    tool: str | None = None  # the first tool of the step, kept for the transcript and older readers
+    args: dict[str, Any] = field(default_factory=dict)
+    calls: list[Call] = field(default_factory=list)
+    observation: str = ""
+    error: str = ""
+    error_code: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
         return {"n": self.n, "thought": self.thought, "tool": self.tool, "args": self.args,
-                "observation": self.observation, "error": self.error, "error_code": self.error_code}
+                "calls": [call.to_dict() for call in self.calls], "observation": self.observation,
+                "error": self.error, "error_code": self.error_code}
 
 
 @dataclass
@@ -212,6 +232,7 @@ class Harness:
         max_prompt_chars: int = MAX_PROMPT_CHARS,
         keep_recent_steps: int = KEEP_RECENT_STEPS,
         state_file: str | Path | None = None,
+        max_tools_per_step: int = MAX_TOOLS_PER_STEP,
     ) -> None:
         self.llm = llm
         registry = tools if isinstance(tools, ToolRegistry) else ToolRegistry(tools)
@@ -226,6 +247,7 @@ class Harness:
         self.max_prompt_chars = max(1000, max_prompt_chars)
         self.keep_recent_steps = max(1, keep_recent_steps)
         self.state_file = Path(state_file) if state_file else None
+        self.max_tools_per_step = max(1, max_tools_per_step)
         # The harness does not import the LLM layer, so the caller names the exception that means "spent budget";
         # it then stops as "budget" instead of the generic "llm_error".
         self.budget_error = budget_error
@@ -257,7 +279,13 @@ class Harness:
     def _render(self, task: str, steps: list[Step], complaint: str, old_cap: int | None) -> str:
         """Build the prompt. ``old_cap`` shortens the observation of every step except the recent ones."""
         cutoff = max(0, len(steps) - self.keep_recent_steps)
-        parts = [self.system, "", "TOOLS", self.tools.spec(), "", "TASK", task.strip()]
+        parts = [
+            self.system, "", "TOOLS", self.tools.spec(), "",
+            f"One step may call up to {self.max_tools_per_step} tools at once: "
+            '{"thought": "...", "tools": [{"tool": "name", "args": {...}}, ...]}. ',
+            "Separate calls are useful when they are independent; use a later step when one result decides the next call.",
+            "", "TASK", task.strip(),
+        ]
         if steps:
             parts += ["", "WORK SO FAR"]
             for index, step in enumerate(steps):
@@ -290,25 +318,53 @@ class Harness:
         thought = str(data.get("thought") or "").strip()
         if "final" in data:
             return Step(n=0, raw=raw, thought=thought, observation=str(data.get("final") or "")), ""
+        if "tool" in data and "tools" in data:
+            return None, 'use either "tool" or "tools", not both'
+        if "tools" in data:
+            items = data.get("tools")
+            if not isinstance(items, list) or not items:
+                return None, '"tools" must be a non-empty list of {tool, args}'
+            if len(items) > self.max_tools_per_step:
+                return None, f"at most {self.max_tools_per_step} tool calls per step, got {len(items)}"
+            calls: list[Call] = []
+            for index, item in enumerate(items, 1):
+                if not isinstance(item, dict):
+                    return None, f"tools[{index}] must be an object with tool and args"
+                name = str(item.get("tool") or "").strip()
+                args = item.get("args", {})
+                problem = self._check_call(name, args)
+                if problem:
+                    return None, f"tools[{index}]: {problem}"
+                calls.append(Call(tool=name, args=dict(args or {})))
+            first = calls[0]
+            return Step(n=0, raw=raw, thought=thought, tool=first.tool, args=first.args, calls=calls), ""
+
         tool = str(data.get("tool") or "").strip()
         if not tool:
-            return None, 'neither "tool" nor "final" was given'
-        registered = self.tools.get(tool)
-        if registered is None:
-            return None, f'unknown tool {tool!r}; known tools: {", ".join(self.tools.names())}'
+            return None, 'neither "tool", "tools" nor "final" was given'
         args = data.get("args", {})
+        problem = self._check_call(tool, args)
+        if problem:
+            return None, problem
+        return Step(n=0, raw=raw, thought=thought, tool=tool, args=dict(args or {}),
+                    calls=[Call(tool=tool, args=dict(args or {}))]), ""
+
+    def _check_call(self, name: str, args: Any) -> str:
+        """Name and arguments of one call; returns a complaint or an empty string."""
+        registered = self.tools.get(name)
+        if registered is None:
+            return f'unknown tool {name!r}; known tools: {", ".join(self.tools.names())}'
         if args is None:
             args = {}
         if not isinstance(args, dict):
-            return None, '"args" must be a JSON object'
-        known = set(registered.parameters)
+            return f'"args" for {name} must be a JSON object'
         missing = sorted(set(registered.required_names) - set(args))
-        extra = sorted(set(args) - known)
+        extra = sorted(set(args) - set(registered.parameters))
         if missing:
-            return None, f"missing argument(s) for {tool}: {', '.join(missing)}"
+            return f"missing argument(s) for {name}: {', '.join(missing)}"
         if extra:
-            return None, f"unexpected argument(s) for {tool}: {', '.join(extra)}"
-        return Step(n=0, raw=raw, thought=thought, tool=tool, args=args), ""
+            return f"unexpected argument(s) for {name}: {', '.join(extra)}"
+        return ""
 
     def _call_tool(self, tool: Tool, args: dict[str, Any]) -> tuple[Any, str]:
         """Run one tool under a time limit and check its result. -> (value, error_text).
@@ -358,31 +414,51 @@ class Harness:
             return None, f"ERROR: {type(payload).__name__}: {payload}"
         return payload, ""
 
-    def _run_tool(self, step: Step) -> None:
-        tool = self.tools.get(step.tool or "")
+    def _observe(self, call: Call) -> int:
+        """Run one call and fill its observation; returns how many items were compacted away."""
+        tool = self.tools.get(call.tool)
         if tool is None:  # pragma: no cover - _parse already checked
-            step.observation = "ERROR: unknown tool"
-            return
+            call.observation = "ERROR: unknown tool"
+            call.error = call.error_code = "unknown_tool"
+            return 0
         started = time.monotonic()
+        value, error = self._call_tool(tool, call.args)
         omitted = 0
-        value, error = self._call_tool(tool, step.args)
         if error:
-            step.observation = error
-            step.error = error
-            step.error_code = error[6:error.index("]")] if error.startswith("ERROR[") else "error"
+            call.observation, call.error = error, error
+            call.error_code = error[6:error.index("]")] if error.startswith("ERROR[") else "error"
         elif isinstance(value, str):
-            step.observation = value
+            call.observation = value
         else:
             compacted, omitted = compact(value, sample_rows=self.sample_rows)
-            step.observation = json.dumps(compacted, ensure_ascii=False, default=str)
+            call.observation = json.dumps(compacted, ensure_ascii=False, default=str)
             if omitted:
-                step.observation += f"\n…({omitted} item(s) omitted; narrow the filter to see them)"
-        if len(step.observation) > self.max_observation_chars:
-            step.observation = step.observation[: self.max_observation_chars] + " …(truncated)"
-        self._trace({"kind": "tool", "tool": step.tool, "args": step.args, "ok": not step.error,
+                call.observation += f"\n…({omitted} item(s) omitted; narrow the filter to see them)"
+        if len(call.observation) > self.max_observation_chars:
+            call.observation = call.observation[: self.max_observation_chars] + " …(truncated)"
+        self._trace({"kind": "tool", "tool": call.tool, "args": call.args, "ok": not call.error,
                      "latency_ms": round((time.monotonic() - started) * 1000, 1),
-                     "observation_chars": len(step.observation), "items_omitted": omitted, "error": step.error,
-                     "error_code": step.error_code})
+                     "observation_chars": len(call.observation), "items_omitted": omitted, "error": call.error,
+                     "error_code": call.error_code})
+        return omitted
+
+    def _run_calls(self, step: Step, previous: Step | None) -> None:
+        """Run every call of the step in order and fold the observations into one block."""
+        earlier = [*previous.calls] if previous is not None else []
+        for call in step.calls:
+            if any(old.tool == call.tool and old.args == call.args for old in earlier):
+                call.observation = "NOTE: same tool and arguments as an earlier call; use its observation."
+            else:
+                self._observe(call)
+            earlier.append(call)
+        if len(step.calls) == 1:
+            step.observation = step.calls[0].observation
+        else:  # several calls: name each block, or the model cannot tell them apart
+            step.observation = "\n".join(f"[{call.tool}] {call.observation}" for call in step.calls)
+        errors = [call for call in step.calls if call.error]
+        if errors:
+            step.error = "; ".join(call.error for call in errors)
+            step.error_code = errors[0].error_code
 
     def _trace(self, record: dict[str, Any]) -> None:
         if self.trace_file is None:
@@ -410,10 +486,14 @@ class Harness:
         for raw in data.get("steps") or []:
             if not isinstance(raw, dict):
                 continue
+            calls = [Call(tool=str(c.get("tool") or ""), args=c.get("args") or {},
+                          observation=str(c.get("observation") or ""), error=str(c.get("error") or ""),
+                          error_code=str(c.get("error_code") or ""))
+                     for c in (raw.get("calls") or []) if isinstance(c, dict)]
             steps.append(Step(
                 n=int(raw.get("n") or len(steps) + 1), raw=str(raw.get("raw") or ""),
                 thought=str(raw.get("thought") or ""), tool=raw.get("tool"),
-                args=raw.get("args") or {}, observation=str(raw.get("observation") or ""),
+                args=raw.get("args") or {}, calls=calls, observation=str(raw.get("observation") or ""),
                 error=str(raw.get("error") or ""), error_code=str(raw.get("error_code") or ""),
             ))
         return steps
@@ -467,13 +547,10 @@ class Harness:
                 return HarnessResult(answer=step.observation, stopped="final", steps=steps,
                                      trace_path=str(self.trace_file or ""))
 
-            previous = steps[-1] if steps else None
-            if previous is not None and previous.tool == step.tool and previous.args == step.args:
-                step.observation = "NOTE: same tool and arguments as the previous step; use its observation."
-            else:
-                self._run_tool(step)
+            self._run_calls(step, steps[-1] if steps else None)
             steps.append(step)
-            self._trace({"kind": "step", "step": n, "thought": step.thought, "tool": step.tool})
+            self._trace({"kind": "step", "step": n, "thought": step.thought, "tool": step.tool,
+                         "calls": len(step.calls)})
             self._save_state(task, steps, "running")
 
         self._save_state(task, steps, "max_steps")

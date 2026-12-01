@@ -136,6 +136,7 @@ Kỳ vọng: `20 rules, 0 FAIL`. WARN là ghi chú chất lượng, không phả
 | `--decision`, `--decision-note` | (trống) | `accepted` / `rejected` / `needs_more` + lý do của người duyệt |
 | `--tasks-file FILE` | — | chạy hàng loạt: JSONL một `{"id","question"}` mỗi dòng; mỗi task một thư mục con + `summary.md` |
 | `--resume` | tắt | tiếp tục lượt đã dừng trong `--out` (đọc `state.json`); trong batch thì **bỏ qua task đã có `final`** |
+| `--max-tools-per-step` | 4 | số lời gọi tool trong một bước; model gửi `{"tools": [...]}` |
 | `--redact` | tắt | che host/user/IP trước khi gửi model |
 | `--trace` | `artifacts/traces/agent.jsonl` | trace từng bước và từng lời gọi tool |
 | `--out` | `artifacts/agent/<thời gian>` | nơi ghi `transcript.md` + `result.json` |
@@ -193,7 +194,7 @@ result = harness.run("What time is it? Use the tool, then answer in one sentence
 print(result.answer, result.stopped, result.to_dict()["steps"])
 ```
 
-Hợp đồng với model: đúng **một** object `{"thought","tool","args"}` hoặc `{"thought","final"}`. Sai thì gửi lại (≤ `attempts`); tool lỗi thành `ERROR: ...` và vòng tiếp tục; gọi trùng `tool+args` liền nhau thì không chạy lại.
+Hợp đồng với model: đúng **một** object `{"thought","tool","args"}` (một lời gọi), `{"thought","tools":[{...}, ...]}` (nhiều lời gọi độc lập trong một bước) hoặc `{"thought","final"}`. Sai thì gửi lại (≤ `attempts`); tool lỗi thành `ERROR: ...` và vòng tiếp tục; gọi trùng `tool+args` với lời gọi trước đó thì không chạy lại. Bước nhiều lời gọi chạy **tuần tự**, quan sát của từng cái được ghi riêng và ghép lại có nhãn `[tên tool]`.
 
 Tham số: khai báo `required=("where",)` thì các khoá còn lại là tuỳ chọn (prompt ghi `[optional]`). Chính sách: `Harness(..., allow_tools=("query_events",))` giới hạn tool được gọi; `require_read_only=True` (mặc định) từ chối chạy nếu có tool khai `read_only=False` — kiểm **trước** lần gọi đầu, không phải sau khi đã ghi.
 
