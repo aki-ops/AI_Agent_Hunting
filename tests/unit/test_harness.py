@@ -251,6 +251,88 @@ def test_a_write_tool_stops_a_read_only_run_at_construction():
     Harness(Scripted(), [_clock(), writer], require_read_only=False)  # explicitly allowed
 
 
+# --- L3: typed tool errors, result checks, context budget ---------------------------------
+
+def test_a_tool_error_carries_a_code_into_the_transcript_and_trace(tmp_path: Path):
+    from hunting.harness import ToolError
+
+    def boom(args):
+        raise ToolError("bad_filter", "no such column: nope")
+
+    trace = tmp_path / "t.jsonl"
+    llm = Scripted('{"thought": "a", "tool": "q", "args": {}}', '{"thought": "b", "final": "ok"}')
+    result = Harness(llm, [Tool("q", "Query.", {}, boom)], trace_file=trace).run("task")
+    step = result.steps[0]
+    assert step.observation == "ERROR[bad_filter]: no such column: nope" and step.error_code == "bad_filter"
+    rows = [json.loads(line) for line in trace.read_text(encoding="utf-8").splitlines()]
+    assert rows[0]["error_code"] == "bad_filter"
+
+
+def test_a_result_that_fails_its_own_check_is_an_invalid_result():
+    tool = Tool("q", "Query.", {}, lambda args: {"oops": 1}, check=lambda v: None if "rows" in v else "needs rows")
+    llm = Scripted('{"thought": "a", "tool": "q", "args": {}}', '{"thought": "b", "final": "ok"}')
+    step = Harness(llm, [tool]).run("task").steps[0]
+    assert step.observation == "ERROR[invalid_result]: needs rows" and step.error_code == "invalid_result"
+
+
+def test_a_broken_check_does_not_crash_the_run():
+    def check(value):
+        raise TypeError("bad checker")
+
+    llm = Scripted('{"thought": "a", "tool": "q", "args": {}}', '{"thought": "b", "final": "ok"}')
+    step = Harness(llm, [Tool("q", "Query.", {}, lambda a: {"rows": 0}, check=check)]).run("task").steps[0]
+    assert "ERROR[invalid_result]: check raised TypeError" in step.observation
+
+
+def test_the_prompt_is_kept_inside_its_budget_by_shortening_old_observations():
+    big = "x" * 1500
+    prompts: list[str] = []
+    calls = {"n": 0}
+
+    def llm(prompt, *a, **k):
+        prompts.append(prompt)
+        calls["n"] += 1
+        return f'{{"thought": "a", "tool": "many", "args": {{"i": {calls["n"]}}}}}'  # a new call each step
+
+    tool = Tool("many", "Many.", {"i": "a number"}, lambda args: {"rows": 1, "events": [big]})
+    harness = Harness(llm, [tool], max_steps=6, max_prompt_chars=5000, keep_recent_steps=1)
+    harness.run("task")
+    assert all(len(p) <= 5000 for p in prompts), [len(p) for p in prompts]
+    assert "earlier observation shortened" in prompts[-1]
+
+
+def test_the_same_task_with_a_warm_cache_gives_the_same_transcript(monkeypatch, tmp_path: Path):
+    """Condition 4 of "complete": replaying a task must reproduce the transcript, not just a similar answer."""
+    from dataclasses import replace
+    from pathlib import Path as _Path
+
+    from hunting import llm as llm_mod
+    from hunting.llm import LlmSettings, PeakLlm
+
+    original = llm_mod.retry_async
+    monkeypatch.setattr(llm_mod, "retry_async", lambda factory, **kw: original(factory, delays=(0, 0), **kw))
+    monkeypatch.setattr(llm_mod, "configure_peak", lambda settings, work_dir: _Path(work_dir) / "model_config.json")
+    monkeypatch.setenv("LLM_CACHE_DIR", str(tmp_path / "cache"))
+    monkeypatch.delenv("LLM_CACHE", raising=False)
+
+    replies = ['{"thought": "a", "tool": "now", "args": {}}', '{"thought": "b", "final": "the time is fixed"}']
+    asked: list[str] = []
+
+    async def fake_ask(self, prompt, system):
+        asked.append(prompt)
+        return replies[min(len(asked) - 1, 1)]
+
+    monkeypatch.setattr(PeakLlm, "_ask", fake_ask)
+    settings = LlmSettings(base_url="https://llm.example/v1", api_key="k", model="a")
+    llm = PeakLlm(settings, tmp_path / "model_config.json")
+
+    first = Harness(llm, [_clock()]).run("what time is it?")
+    second = Harness(llm, [_clock()]).run("what time is it?")
+    assert first.to_dict() == second.to_dict()  # same steps, same observations, same answer
+    assert len(asked) == 2 and llm.cache_hits == 2  # the second run was answered from the cache
+    assert replace(settings, model="a") == settings
+
+
 def test_the_registry_refuses_duplicate_names():
     registry = ToolRegistry([_clock()])
     with pytest.raises(ValueError, match="duplicate"):

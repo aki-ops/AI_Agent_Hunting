@@ -6,8 +6,11 @@ from hunting.harness.loop import (
     HarnessResult,
     Step,
     Tool,
+    ToolError,
     ToolRegistry,
     compact,
 )
 
-__all__ = ["SYSTEM", "Harness", "HarnessError", "HarnessResult", "Step", "Tool", "ToolRegistry", "compact"]
+__all__ = [
+    "SYSTEM", "Harness", "HarnessError", "HarnessResult", "Step", "Tool", "ToolError", "ToolRegistry", "compact",
+]

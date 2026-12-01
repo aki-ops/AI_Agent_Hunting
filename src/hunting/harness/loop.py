@@ -22,6 +22,21 @@ from typing import Any, Callable
 
 MAX_OBSERVATION_CHARS = 2000
 MAX_SAMPLE_ROWS = 10  # long lists are shown by count + a sample, not by dumping every element
+MAX_PROMPT_CHARS = 24000  # older steps are shortened before this is exceeded
+KEEP_RECENT_STEPS = 4  # steps that keep their full observation when the prompt has to shrink
+
+
+class ToolError(Exception):
+    """A tool's own failure with a machine-readable code (``timeout``, ``denied``, ``bad_filter``...).
+
+    The harness turns it into ``ERROR[code]: message`` so a failing tool is one observation, not a crash, and the
+    reason survives in the transcript and the trace without parsing English.
+    """
+
+    def __init__(self, code: str, message: str = "") -> None:
+        self.code = str(code or "error")
+        self.message = str(message)
+        super().__init__(f"{self.code}: {self.message}".strip(": "))
 
 
 @dataclass(frozen=True)
@@ -35,6 +50,7 @@ class Tool:
     required: tuple[str, ...] | None = None  # None = every declared argument is required (backwards compatible)
     read_only: bool = True  # enforced by Harness(require_read_only=...) before the first call
     timeout_s: float | None = None  # per-tool override of the harness limit
+    check: Callable[[Any], str | None] | None = None  # returns a problem string when the result is unusable
 
     def __post_init__(self) -> None:
         if self.required is None:
@@ -137,10 +153,11 @@ class Step:
     args: dict[str, Any] = field(default_factory=dict)
     observation: str = ""
     error: str = ""
+    error_code: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {"n": self.n, "thought": self.thought, "tool": self.tool, "args": self.args,
-                "observation": self.observation, "error": self.error}
+                "observation": self.observation, "error": self.error, "error_code": self.error_code}
 
 
 @dataclass
@@ -192,6 +209,8 @@ class Harness:
         budget_error: type[BaseException] | None = None,
         allow_tools: tuple[str, ...] | None = None,
         require_read_only: bool = True,
+        max_prompt_chars: int = MAX_PROMPT_CHARS,
+        keep_recent_steps: int = KEEP_RECENT_STEPS,
     ) -> None:
         self.llm = llm
         registry = tools if isinstance(tools, ToolRegistry) else ToolRegistry(tools)
@@ -203,6 +222,8 @@ class Harness:
         self.max_observation_chars = max_observation_chars
         self.tool_timeout_s = tool_timeout_s
         self.sample_rows = max(1, sample_rows)
+        self.max_prompt_chars = max(1000, max_prompt_chars)
+        self.keep_recent_steps = max(1, keep_recent_steps)
         # The harness does not import the LLM layer, so the caller names the exception that means "spent budget";
         # it then stops as "budget" instead of the generic "llm_error".
         self.budget_error = budget_error
@@ -231,19 +252,33 @@ class Harness:
         return exposed
 
     # -- prompt -------------------------------------------------------------------------
-    def _prompt(self, task: str, steps: list[Step], complaint: str = "") -> str:
+    def _render(self, task: str, steps: list[Step], complaint: str, old_cap: int | None) -> str:
+        """Build the prompt. ``old_cap`` shortens the observation of every step except the recent ones."""
+        cutoff = max(0, len(steps) - self.keep_recent_steps)
         parts = [self.system, "", "TOOLS", self.tools.spec(), "", "TASK", task.strip()]
         if steps:
             parts += ["", "WORK SO FAR"]
-            for step in steps:
+            for index, step in enumerate(steps):
                 parts.append(f"step {step.n}: thought: {step.thought}")
-                if step.tool:
-                    parts.append(f"  called {step.tool} with {json.dumps(step.args, ensure_ascii=False)}")
-                    parts.append(f"  observation: {step.observation}")
+                if not step.tool:
+                    continue
+                parts.append(f"  called {step.tool} with {json.dumps(step.args, ensure_ascii=False)}")
+                observation = step.observation
+                if old_cap is not None and index < cutoff and len(observation) > old_cap:
+                    observation = observation[:old_cap] + " …(earlier observation shortened)"
+                parts.append(f"  observation: {observation}")
         if complaint:
             parts += ["", f"YOUR LAST REPLY WAS REJECTED: {complaint}. Reply again with one JSON object."]
         parts += ["", f"NEXT STEP (this is step {len(steps) + 1} of {self.max_steps}; the last step must be a final answer)"]
         return "\n".join(parts)
+
+    def _prompt(self, task: str, steps: list[Step], complaint: str = "") -> str:
+        """Keep the prompt inside a budget by shortening old observations, then old steps, then the history."""
+        for cap in (None, 400, 120, 0):
+            text = self._render(task, steps, complaint, cap)
+            if len(text) <= self.max_prompt_chars:
+                return text
+        return self._render(task, steps[-1:], complaint, None)[: self.max_prompt_chars]
 
     # -- one step -----------------------------------------------------------------------
     def _parse(self, raw: str) -> tuple[Step | None, str]:
@@ -274,21 +309,35 @@ class Harness:
         return Step(n=0, raw=raw, thought=thought, tool=tool, args=args), ""
 
     def _call_tool(self, tool: Tool, args: dict[str, Any]) -> tuple[Any, str]:
-        """Run one tool under a time limit. -> (value, error_text).
+        """Run one tool under a time limit and check its result. -> (value, error_text).
 
         The limit cannot kill a running function (a blocking SQLite query keeps going), but the loop is not held
         hostage by it, which is what a harness must guarantee.
         """
+        value, error = self._run_limited(tool, args)
+        if error or tool.check is None:
+            return value, error
+        try:
+            problem = tool.check(value)  # the tool says what a usable result looks like
+        except Exception as exc:  # a broken check is itself a result problem, not a crash
+            return None, f"ERROR[invalid_result]: check raised {type(exc).__name__}: {exc}"
+        return (None, f"ERROR[invalid_result]: {problem}") if problem else (value, "")
+
+    def _run_limited(self, tool: Tool, args: dict[str, Any]) -> tuple[Any, str]:
         limit = tool.timeout_s if tool.timeout_s is not None else self.tool_timeout_s
         if not limit or limit <= 0:
             try:
                 return tool.run(args), ""
+            except ToolError as exc:
+                return None, f"ERROR[{exc.code}]: {exc.message}"
             except Exception as exc:
                 return None, f"ERROR: {type(exc).__name__}: {exc}"
         def invoke() -> tuple[str, Any]:
             """Catch inside the worker, so a tool raising TimeoutError is not mistaken for our own limit."""
             try:
                 return "ok", tool.run(args)
+            except ToolError as exc:
+                return "tool_error", exc
             except Exception as exc:
                 return "error", exc
 
@@ -301,6 +350,8 @@ class Harness:
                 return None, f"ERROR: timeout after {limit:g}s (the tool may still be running)"
         finally:
             pool.shutdown(wait=False)  # do not block on a tool that overran its limit
+        if kind == "tool_error":
+            return None, f"ERROR[{payload.code}]: {payload.message}"
         if kind == "error":
             return None, f"ERROR: {type(payload).__name__}: {payload}"
         return payload, ""
@@ -311,11 +362,12 @@ class Harness:
             step.observation = "ERROR: unknown tool"
             return
         started = time.monotonic()
-        value, error = self._call_tool(tool, step.args)
         omitted = 0
+        value, error = self._call_tool(tool, step.args)
         if error:
             step.observation = error
             step.error = error
+            step.error_code = error[6:error.index("]")] if error.startswith("ERROR[") else "error"
         elif isinstance(value, str):
             step.observation = value
         else:
@@ -327,7 +379,8 @@ class Harness:
             step.observation = step.observation[: self.max_observation_chars] + " …(truncated)"
         self._trace({"kind": "tool", "tool": step.tool, "args": step.args, "ok": not step.error,
                      "latency_ms": round((time.monotonic() - started) * 1000, 1),
-                     "observation_chars": len(step.observation), "items_omitted": omitted, "error": step.error})
+                     "observation_chars": len(step.observation), "items_omitted": omitted, "error": step.error,
+                     "error_code": step.error_code})
 
     def _trace(self, record: dict[str, Any]) -> None:
         if self.trace_file is None:

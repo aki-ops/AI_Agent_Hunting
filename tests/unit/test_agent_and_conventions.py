@@ -228,6 +228,26 @@ def test_a_spent_budget_is_reported_as_budget(adapter, tmp_path: Path, monkeypat
     assert json.loads((out / "result.json").read_text(encoding="utf-8"))["stopped"] == "budget"
 
 
+def test_the_answer_is_advisory_until_a_person_records_a_decision(adapter, tmp_path: Path, monkeypatch):
+    from hunting import agent_cli
+
+    monkeypatch.setattr(agent_cli, "CdbAdapter", lambda path: adapter)
+    _scripted(monkeypatch, agent_cli, ['{"thought": "done", "final": "ok"}'])
+    db = tmp_path / "x.sqlite"
+    db.write_bytes(b"")
+    out = tmp_path / "run"
+    assert agent_cli.main(["--task", "t", "--db", str(db), "--out", str(out)]) == 0
+    review = json.loads((out / "result.json").read_text(encoding="utf-8"))["human_review"]
+    assert review["advisory"] is True and review["reviewer"] == "" and review["decision"] == ""
+
+    out2 = tmp_path / "run2"
+    assert agent_cli.main(["--task", "t", "--db", str(db), "--out", str(out2), "--reviewer", "huy",
+                           "--decision", "accepted", "--decision-note", "matches the web log"]) == 0
+    review = json.loads((out2 / "result.json").read_text(encoding="utf-8"))["human_review"]
+    assert review["reviewer"] == "huy" and review["decision"] == "accepted" and review["at"]
+    assert review["note"] == "matches the web log"
+
+
 def test_the_agent_command_needs_a_database(tmp_path: Path):
     from hunting import agent_cli
 

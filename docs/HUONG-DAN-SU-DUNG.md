@@ -132,6 +132,8 @@ Kỳ vọng: `20 rules, 0 FAIL`. WARN là ghi chú chất lượng, không phả
 | `--token-budget` | 0 (không trần) | chạm trần → `stopped=budget` (trần được kiểm **trước** mỗi lời gọi, nên một lời gọi có thể vượt) |
 | `--tool-timeout` | 60 | giây mỗi lời gọi tool; quá hạn → `ERROR: timeout`, vòng vẫn tiếp |
 | `--sample-rows` | 10 | kết quả dài được nén thành `_count` + `_sample` thay vì cắt ký tự |
+| `--reviewer NAME` | (trống) | người duyệt câu trả lời; ghi `human_review` (reviewer, at) vào `result.json` |
+| `--decision`, `--decision-note` | (trống) | `accepted` / `rejected` / `needs_more` + lý do của người duyệt |
 | `--redact` | tắt | che host/user/IP trước khi gửi model |
 | `--trace` | `artifacts/traces/agent.jsonl` | trace từng bước và từng lời gọi tool |
 | `--out` | `artifacts/agent/<thời gian>` | nơi ghi `transcript.md` + `result.json` |
@@ -174,6 +176,10 @@ print(result.answer, result.stopped, result.to_dict()["steps"])
 Hợp đồng với model: đúng **một** object `{"thought","tool","args"}` hoặc `{"thought","final"}`. Sai thì gửi lại (≤ `attempts`); tool lỗi thành `ERROR: ...` và vòng tiếp tục; gọi trùng `tool+args` liền nhau thì không chạy lại.
 
 Tham số: khai báo `required=("where",)` thì các khoá còn lại là tuỳ chọn (prompt ghi `[optional]`). Chính sách: `Harness(..., allow_tools=("query_events",))` giới hạn tool được gọi; `require_read_only=True` (mặc định) từ chối chạy nếu có tool khai `read_only=False` — kiểm **trước** lần gọi đầu, không phải sau khi đã ghi.
+
+Lỗi có mã: tool ném `ToolError("bad_filter", "...")` → quan sát `ERROR[bad_filter]: ...`, mã vào `Step.error_code` và trace. `Tool(check=...)` kiểm kết quả; sai → `ERROR[invalid_result]`.
+
+Ngữ cảnh: prompt có trần `max_prompt_chars` (mặc định 24000); quan sát của các bước cũ bị rút gọn dần trước khi cắt, nên lượt dài không phình token.
 
 Muốn thành M-LTH thật, chỉ cần thêm một tool đọc dữ liệu (ví dụ `query_events` trên CDB); không sửa gì trong harness.
 

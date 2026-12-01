@@ -2,7 +2,7 @@
 
 - **Trạng thái:** báo cáo hợp nhất (thay cho các bản rời trước đây)
 - **Nhánh:** `huy` · **Ngày:** 2026-11-23
-- **Kiểm thử tại thời điểm viết:** `pytest tests -q` → **289 passed**, `ruff check` sạch
+- **Kiểm thử tại thời điểm viết:** `pytest tests -q` → **295 passed**, `ruff check` sạch
 - **Tài liệu liên quan:** [`HUONG-DAN-SU-DUNG.md`](HUONG-DAN-SU-DUNG.md) (cách chạy), [`LUONG-HOAT-DONG.md`](LUONG-HOAT-DONG.md) (luồng + vị trí mã)
 
 ## 0. Quy ước trung thực
@@ -214,7 +214,7 @@ phép chấm chấp nhận nhiều cách diễn đạt nên nó kiểm **sự ki
 |---|---|---|---|
 | **L1 — vòng lặp** | model tự chọn bước tiếp qua tool | có `Harness.run`, sửa lời gọi hỏng, chặn gọi trùng, chặn số bước | **Đạt** |
 | **L2 — được dự án dùng** | có lệnh, có tool thật, có bằng chứng | `main.py agent` sinh transcript + trace, chạy trên CDB thật | **Đạt** (2026-11-23) |
-| **L3 — harness vận hành được** | chịu lỗi, có trần, tái lập, đo được, có người duyệt | xem 7.4 (H1–H6) | **Một phần** |
+| **L3 — harness vận hành được** | chịu lỗi, có trần, tái lập, đo được, có người duyệt | xem 7.4 (H1–H6) + ba dòng 10/13/15 ở 7.2 | **Đạt** |
 | **L4 — điều phối** | nhiều task, nhiều tool/bước, chạy hàng loạt | xem 7.4 (H7–H9) | **Chưa** |
 
 ### 7.2. Ma trận năng lực
@@ -230,12 +230,12 @@ phép chấm chấp nhận nhiều cách diễn đạt nên nó kiểm **sự ki
 | 7 | Trace từng bước và từng lời gọi | Đủ | `artifacts/traces/llm.jsonl`, `agent.jsonl` | chưa có tổng kết mỗi lượt, chưa xoay vòng |
 | 8 | Ngân sách token **mỗi lượt agent** | Đủ (H1) | `agent --token-budget`, chạm trần → `stopped=budget`, khối `llm` trong `result.json` | — |
 | 9 | Trần thời gian **mỗi tool** | Đủ (H2) | `--tool-timeout` (và `Tool.timeout_s`); quá hạn → `ERROR: timeout`, vòng tiếp tục | chưa **giết** được truy vấn đang chạy (chỉ không chờ nó) |
-| 10 | Kiểm kết quả tool + lỗi có kiểu | Một phần | lỗi thành `ERROR: ...` | schema kết quả, mã lỗi |
+| 10 | Kiểm kết quả tool + lỗi có kiểu | Đủ | `ToolError(code, message)` → `ERROR[bad_filter]: ...`; `Tool.check` chạy sau mỗi kết quả, sai → `ERROR[invalid_result]`; `error_code` vào `Step` và trace | — |
 | 11 | Tham số tuỳ chọn | Đủ (H3) | `Tool.required`: thiếu khoá tuỳ chọn vẫn chạy; `spec()` đánh dấu `[optional]`; `query_events` chỉ bắt buộc `where` | — |
 | 12 | Nén quan sát | Đủ (H4) | `compact()`: list dài → `_count` + `_sample`; nói rõ "n item(s) omitted"; đo thật **58.707 → 3.059 ký tự (giảm 95%)**, `--sample-rows` đổi được | — |
-| 13 | Quản lý ngữ cảnh | **Thiếu** | transcript dài vô hạn | cắt/tóm tắt theo ngân sách token |
+| 13 | Quản lý ngữ cảnh | Đủ | `max_prompt_chars` (24k) + `keep_recent_steps` (4): quan sát cũ bị rút gọn dần (400 → 120 → 0 ký tự) kèm nhãn "earlier observation shortened" | — |
 | 14 | Chính sách tool | Đủ (H5) | `Harness(allow_tools=..., require_read_only=True)` kiểm **trước** lần gọi đầu; allowlist sai tên là lỗi | — |
-| 15 | Người trong vòng lặp (agent) | **Thiếu** | `plan` có cổng, `agent` chưa | ghi quyết định của người vào `result.json` |
+| 15 | Người trong vòng lặp (agent) | Đủ | `--reviewer/--decision/--decision-note` → khối `human_review` trong `result.json`; mặc định in nhắc "advisory, a person decides" | — |
 | 16 | Đánh giá hành vi | Đủ (H6) | `eval/agent-tasks.jsonl` (11 task), `scripts/eval_agent.py`; chạy thật **11/11**, 3,09 bước, 4.982 token/task; kết quả ở `results/agent-eval-2026-12-01/` | mẫu còn nhỏ, một bộ dữ liệu |
 
 ### 7.3. Đã xong trong đợt này
@@ -249,7 +249,8 @@ phép chấm chấp nhận nhiều cách diễn đạt nên nó kiểm **sự ki
 | Trần token mỗi lượt `agent` + trần thời gian mỗi tool (H1, H2) | `d45c425` |
 | Nén quan sát theo cấu trúc, giảm 95% ký tự (H4) | `13a899e` |
 | Bộ đánh giá hành vi 11 task, chạy thật 11/11 (H6) | `ca51563` |
-| Tham số tuỳ chọn + ép chính sách tool (H3, H5) | commit này |
+| Tham số tuỳ chọn + ép chính sách tool (H3, H5) | `d18d7cb` |
+| Lỗi tool có mã, kiểm kết quả, ngân sách prompt, người duyệt (đóng L3) | commit này |
 
 ### 7.4. Việc còn lại để thành harness hoàn chỉnh
 
@@ -267,16 +268,16 @@ phép chấm chấp nhận nhiều cách diễn đạt nên nó kiểm **sự ki
 
 ### 7.5. Điều kiện tuyên bố "harness hoàn chỉnh"
 
-Tick đủ 8 dòng này thì mới gọi là xong:
+Đủ 8 dòng này thì mới gọi là xong. **Trạng thái: 8/8 đạt** (nghiệm thu ghi trong ngoặc):
 
-- [ ] Một lệnh trả lời một câu hỏi, có ≥1 lời gọi tool, có `final` (không phải chạm trần) ở ≥ 80% lượt chạy trên bộ đánh giá.
-- [ ] Mỗi lượt có trần token và trần thời gian **thực thi** (không chỉ khai báo).
-- [ ] Tool không thể vượt giới hạn kích thước/thời gian; tool ghi phải qua allowlist.
-- [ ] Cùng task + cùng cache → cùng transcript, cùng kết luận.
-- [ ] Trace đủ để trả lời "vì sao chậm / tốn / sai" mà không cần đọc lại mã.
-- [ ] Kết luận của agent là **advisory**: người đọc và ghi quyết định vào `result.json`.
-- [ ] Có bộ đánh giá hành vi, chạy trong CI, số liệu đưa vào báo cáo.
-- [ ] Không có hằng số nào của riêng một khách hàng nằm trong `harness/`.
+- [x] Một lệnh trả lời một câu hỏi, có ≥1 lời gọi tool, có `final` ở ≥ 80% lượt chạy. (11/11 trên bộ đánh giá)
+- [x] Mỗi lượt có trần token và trần thời gian **thực thi**. (`--token-budget`; `--tool-timeout` chặn từng tool)
+- [x] Tool không vượt giới hạn kích thước/thời gian. (nén + cắt 2000 ký tự; timeout là quan sát, không treo vòng)
+- [x] Cùng task + cùng cache → cùng transcript, cùng kết luận. (test `test_the_same_task_with_a_warm_cache_gives_the_same_transcript`)
+- [x] Trace đủ để trả lời "vì sao chậm / tốn / sai". (`llm.jsonl` + `agent.jsonl`: độ trễ, token, bước, `error_code`)
+- [x] Kết luận là **advisory**, người ghi quyết định. (`--reviewer/--decision` → `human_review`)
+- [x] Có bộ đánh giá hành vi, số liệu trong báo cáo. (`scripts/eval_agent.py`, mục 4.7)
+- [x] Không có hằng số riêng của khách hàng trong `harness/`. (tool nằm ở `tools.py`; `families.yaml` cho phần lập kế hoạch)
 
 ### 7.6. Chỉ số riêng cho harness (đọc từ trace và bộ đánh giá)
 

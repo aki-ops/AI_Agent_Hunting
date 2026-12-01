@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from typing import Any, Protocol
 
-from hunting.harness import Tool
+from hunting.harness import Tool, ToolError
 
 MAX_TOOL_ROWS = 200
 DEFAULT_TOOL_ROWS = 50
@@ -28,13 +28,24 @@ def telemetry_tools(source: RowSource) -> list[Tool]:
         return source.describe_data()
 
     def query(args: dict[str, Any]) -> dict[str, Any]:
-        rows = source.select_rows(str(args.get("where") or "1=1"), int(args.get("limit") or DEFAULT_TOOL_ROWS))
+        try:
+            rows = source.select_rows(str(args.get("where") or "1=1"), int(args.get("limit") or DEFAULT_TOOL_ROWS))
+        except ValueError as exc:  # a bad filter is the model's fault, and it can fix it from the message
+            raise ToolError("bad_filter", str(exc)) from exc
         return {
             "rows": len(rows),
             "columns": list(rows[0]) if rows else [],
             "events": rows,
             "note": "empty means no row matched this filter; it does not mean the source has no data",
         }
+
+    def check_result(value: Any) -> str | None:
+        """What a usable answer looks like: the two keys the model is told to read."""
+        if not isinstance(value, dict) or "events" not in value or "rows" not in value:
+            return "result must be an object with rows and events"
+        if not isinstance(value["events"], list):
+            return "events must be a list"
+        return None
 
     return [
         Tool(
@@ -56,6 +67,7 @@ def telemetry_tools(source: RowSource) -> list[Tool]:
             },
             required=("where",),  # limit is optional: the tool already defaults and clamps it
             run=query,
+            check=check_result,
             read_only=True,
         ),
     ]

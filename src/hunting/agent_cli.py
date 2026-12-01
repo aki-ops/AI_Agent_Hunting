@@ -36,6 +36,9 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--redact", action="store_true", help="mask host/user/IP before they leave for the model")
     p.add_argument("--trace", default="artifacts/traces/agent.jsonl", help="trace file for steps and tool calls")
     p.add_argument("--out", help="output directory [default: artifacts/agent/<UTC time>]")
+    p.add_argument("--reviewer", help="the person who reviewed the answer; writes decision.json")
+    p.add_argument("--decision", choices=("accepted", "rejected", "needs_more"), help="that person's decision")
+    p.add_argument("--decision-note", default="", help="why, in the reviewer's words")
     return p
 
 
@@ -96,7 +99,14 @@ def main(argv: list[str] | None = None) -> int:
         "prompt_tokens": getattr(llm, "prompt_tokens", 0), "completion_tokens": getattr(llm, "completion_tokens", 0),
         "cache_hits": getattr(llm, "cache_hits", 0), "budget": args.token_budget or None, "meter": METER.snapshot(),
     }
-    payload = {**result.to_dict(), "llm": usage}
+    review = {
+        "advisory": True,
+        "reviewer": (args.reviewer or "").strip(),
+        "decision": args.decision or "",
+        "note": args.decision_note,
+        "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if args.reviewer else "",
+    }
+    payload = {**result.to_dict(), "llm": usage, "human_review": review}
     (out / "transcript.md").write_text(_transcript(args.task, result, llm.settings.model), encoding="utf-8")
     (out / "result.json").write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
     budget = f" / budget {args.token_budget:,}" if args.token_budget else ""
@@ -105,5 +115,10 @@ def main(argv: list[str] | None = None) -> int:
     print(f"[+] answer: {result.answer or '(none)'}")
     print(f"[+] transcript: {out / 'transcript.md'}")
     print(f"[+] trace: {args.trace}")
+    if review["reviewer"]:
+        print(f"[+] reviewed by {review['reviewer']}: {review['decision'] or '(no decision recorded)'}")
+    else:
+        print("[i] advisory: the model chose what to query, a person decides. Record it with "
+              "--reviewer NAME --decision accepted|rejected|needs_more")
     # 0 = answered; 6 = ran out of steps or budget (a transcript exists but no conclusion); 3/4 = could not start.
     return 0 if result.stopped == "final" else 6
