@@ -799,9 +799,11 @@ class CdbAdapter:
         )
         return [(str(h), int(n)) for h, n in cur.fetchall()]
 
+    # Columns ``query_events`` returns and the model may filter on. ``describe_data`` prints exactly this tuple, so
+    # the advertised column list and the rows actually returned cannot drift apart.
     _AGENT_COLUMNS = (
-        "timestamp", "native_type", "event_id", "host", "user", "image", "cmdline", "domain", "file_path",
-        "action", "status",
+        "timestamp", "native_type", "event_id", "host", "user", "pid", "ppid",
+        "image", "cmdline", "ip", "port", "domain", "file_path", "action", "status",
     )
     _WHERE_BAD = (";", "--", "/*")
     _WHERE_COMPOUND = re.compile(r"\b(union|intersect|except)\b", re.IGNORECASE)
@@ -909,8 +911,8 @@ class CdbAdapter:
         lines = [
             "# Local telemetry: CDB (SQLite table `events`)",
             "",
-            "Columns: timestamp, event_id, native_type, host, user, pid, ppid, cmdline, image, ip, port, "
-            "domain, file_path, action, status, raw_ref.",
+            f"Columns: {', '.join(self._AGENT_COLUMNS)}.",
+            "Every row returned by `query_events` carries exactly these fields; filter on them with SQL WHERE syntax.",
             "Field matching is literal (EQUALS / CONTAINS / STARTS_WITH / ENDS_WITH / MATCHES / EXISTS).",
             "Web requests store the site in `domain` and the text `site=<host> uri=<path>` in `cmdline`; auth rows keep text such as `Logon Success user=.. ip=..` in `cmdline` and the outcome in `action`.",
             "",

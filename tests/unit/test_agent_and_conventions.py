@@ -115,6 +115,16 @@ def test_select_rows_reports_a_bad_clause_as_a_value_error(adapter: CdbAdapter):
         adapter.select_rows("no_such_column = 1", 10)
 
 
+def test_describe_data_lists_exactly_the_columns_select_rows_returns(adapter: CdbAdapter):
+    """The advertised columns and the returned rows cannot drift apart (the model can filter on what it can see)."""
+    described = next(line for line in adapter.describe_data().splitlines() if line.startswith("Columns:"))
+    advertised = {name.strip() for name in described.split(":", 1)[1].rstrip(".").split(",")}
+    returned = set(adapter.select_rows("1=1", 1)[0])
+    assert advertised == returned
+    assert advertised == set(CdbAdapter._AGENT_COLUMNS)
+    assert {"ip", "port", "pid", "ppid"} <= advertised
+
+
 # ------------------------------------------------------------------ 4. tools and the wired command
 
 
