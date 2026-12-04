@@ -172,6 +172,18 @@ python main.py schema [--out DIR]
 
 `plan` thoát với mã 2 nếu đầu vào sai hoặc nguồn công khai không đọc được, mã 3 nếu không có LLM (tình báo vẫn được lưu) và mã 4 nếu bộ lập kế hoạch không tạo được truy vấn hợp lệ nào.
 
+Harness nền dùng lệnh con `agent` (chi tiết ở mục 6.11):
+
+```text
+python main.py agent (--task TEXT | --tasks-file FILE.jsonl)
+                     [--db PATH] [--max-steps N] [--token-budget N] [--tool-timeout SECONDS] [--deadline SECONDS]
+                     [--max-tools-per-step N] [--sample-rows N] [--redact] [--redact-domains] [--no-grounding]
+                     [--reviewer NAME] [--decision accepted|rejected|needs_more] [--decision-note TEXT]
+                     [--resume] [--trace FILE] [--out DIR]
+```
+
+Mã thoát của `agent`: `0` có `final`, `6` hết bước/ngân sách/hạn, `2` thiếu CSDL, `3` không dựng được LLM, `4` model không trả lời hợp lệ sau số lần sửa.
+
 ### C.2. Biến môi trường
 
 Bảng: Biến môi trường
@@ -212,24 +224,32 @@ Bảng: Các khoá cấp cao của `recommendation.json`
 
 ## Phụ lục E. Danh sách kiểm thử
 
-Bảng: Phân bố 146 bài kiểm thử theo tệp
+Bảng: Phân bố 346 bài kiểm thử theo tệp
 | Tệp | Số bài | Nội dung |
 |---|---|---|
-| `test_pipeline.py` | 25 | Luật khuyến nghị, advisor, cấu hình LLM, PEAK, độ phủ CDB, CLI |
+| `test_harness.py` | 54 | Vòng lặp, hợp đồng bước, sửa lời gọi, nén, timeout, budget, resume, `system=`, injection, grounding |
+| `test_intel_plan.py` | 50 | Luồng Prepare-only: `Fetcher`, NVD/GitHub, trích dấu vết, `check_spl`, dựng kế hoạch và sửa lỗi, `bind`, `verify`, vòng pivot, dòng lệnh |
+| `test_agent_and_conventions.py` | 33 | Lệnh `agent`, tool CDB, chỉ đọc ở tầng DB, `--redact` qua `select_rows`, cột quảng cáo khớp cột trả về, một nguồn từ vựng |
+| `test_plan_controls.py` | 32 | Cổng kiểm soát kế hoạch, bind, runbook |
 | `test_poc.py` | 30 | Mô hình PoC, toán tử, khớp chính xác, tinh chỉnh, cổng Prepare |
+| `test_llm_ops.py` | 26 | Đếm token và ngân sách, mô hình dự phòng, temperature, bỏ phiếu judge, cache Prepare, che dữ liệu |
+| `test_pipeline.py` | 25 | Luật khuyến nghị, advisor, cấu hình LLM, PEAK, độ phủ CDB, CLI |
+| `test_agent_eval.py` | 20 | Nạp/chấm task đánh giá agent, ràng buộc `must_*`, tổng hợp |
+| `test_scope_and_caps.py` | 15 | Phạm vi host ngầm, giới hạn hàng, `MATCHES`/`EXISTS`, độ phủ theo loại sự kiện |
+| `test_core_coverage.py` | 14 | Đuôi tệp lạ, tiến trình con tuỳ biến, `families.yaml`, cắt có ghi chú |
+| `test_conformance.py` | 14 | 20 quy tắc quy trình và fuzz `verify` |
+| `test_plan_language_parent.py` | 9 | Bộ phát hiện từ ngoại ngữ, quy tắc tiến trình cha, một lượt viết lại |
+| `test_llm_cache_trace.py` | 8 | Cache completion và trace mỗi lời gọi |
 | `test_act.py` | 8 | Bản nháp SPL, backlog, ghi chú stakeholder |
+| `test_console.py` | 4 | Chuyển console sang UTF-8 |
+| `test_peak_execute.py` | 2 | Phân tích kế hoạch PEAK thành quan sát |
 | `test_cdb_adapter.py` | 2 | Hợp đồng và phạm vi của adapter CDB |
-| `test_peak_execute.py` | 2 | Phân tích kế hoạch PEAK thành quan sát cụ thể |
-| `test_scope_and_caps.py` | 15 | Phạm vi host ngầm, giới hạn hàng, `MATCHES`/`EXISTS`, độ phủ theo loại sự kiện, cửa sổ SPL |
-| `test_llm_ops.py` | 16 | Đếm token và ngân sách, mô hình dự phòng (kể cả `ImportError` không đổi mô hình), temperature, bỏ phiếu judge, cache Prepare, che dữ liệu, chạy đầu cuối |
-| `test_intel_plan.py` | 40 | Luồng Prepare-only: `Fetcher` (host cho phép, chuyển hướng, hạn mức, token), NVD/GitHub, trích dấu vết, `check_spl`, dựng kế hoạch và sửa lỗi, `bind`, `verify`, vòng pivot, dòng lệnh |
-| `test_plan_language_parent.py` | 8 | Bộ phát hiện từ ngoại ngữ, quy tắc tiến trình cha, một lượt viết lại cho lỗi chữ, giai đoạn mất hết truy vấn |
 
 Tám bài kiểm thử Splunk thật và các bài về adapter Splunk (16 bài trong `test_splunk_live_adapter.py` và 3 bài trong `test_v5_adapters.py`) đã gỡ khỏi nhánh chính (còn ở commit `4dace56`); hai bài CDB còn lại của tệp sau nằm ở `test_cdb_adapter.py`.
 
 Các bài của `test_pipeline.py` (tên rút gọn): `test_disposition_rules` (11 tổ hợp); `test_escalate_is_high_only_when_an_outcome_field_is_tested`; `test_empty_result_never_reads_as_clean_when_source_missing`; `test_advisor_parses_json_and_survives_garbage`; `test_advisor_retries_until_usable_and_accepts_drifted_shapes`; `test_llm_settings_from_env_file`; `test_llm_settings_rejects_placeholders`; `test_prepare_without_llm_uses_poc_plan_and_says_so`; `test_prepare_degrades_when_peak_agents_fail`; `test_prepare_retries_a_transient_peak_failure`; `test_retry_async_recovers_from_transient_errors_and_reraises_persistent_ones`; `test_cdb_source_presence_and_description`; `test_cli_offline_end_to_end`; `test_cli_requires_a_poc`; `test_cli_runs_without_any_llm_configuration`.
 
-Lệnh chạy: `python -m pytest tests -q` (kết quả: 146 đạt) và `python -m ruff check src tests` (không báo lỗi).
+Lệnh chạy: `python -m pytest tests -q` (kết quả: 346 đạt) và `python -m ruff check src tests` (không báo lỗi).
 
 ## Phụ lục F. Kết quả từng lần chạy
 
@@ -257,15 +277,21 @@ AI_Agent_Hunting/
 ├── pocs/                   # 4 PoC; examples/ chứa PoC mẫu
 ├── src/hunting/
 │   ├── llm.py  redact.py  prepare.py  recommend.py  report.py  pipeline.py  cli.py
-│   ├── plan_cli.py         # lệnh plan / verify / schema (luồng Prepare-only)
+│   ├── plan_cli.py         # lệnh plan / bind / verify / check / schema (Prepare-only)
+│   ├── harness/loop.py     # harness nền: Tool, ToolRegistry, Harness, compact,
+│   │                       #   wrap_observation, check_grounding, SYSTEM
+│   ├── agent_cli.py        # lệnh `agent`: một câu hỏi hoặc tệp JSONL
+│   ├── tools.py            # tool đọc CDB: describe_data, query_events, count_events
+│   ├── eval/               # nạp/chấm task đánh giá hành vi của agent
 │   ├── intel/              # NVD, GitHub, trích dấu vết, tóm tắt cho LLM
 │   ├── plan/               # HuntPlan, kiểm tra SPL, ngôn ngữ, dựng kế hoạch, xác minh
 │   ├── poc/                # mô hình PoC, tác tử thực thi, judge
 │   ├── adapters/           # CDB (SQLite); Splunk: commit 4dace56
 │   ├── act/                # SPL, backlog, stakeholder
 │   └── peak.py  contracts/  controller/
-├── scripts/                # nạp BOTS v1 vào SQLite
-├── tests/unit/             # 146 bài kiểm thử
+├── scripts/                # nạp BOTS v1, dựng DB injection, chạy eval agent
+├── eval/                   # agent-tasks.jsonl, injection-tasks.jsonl, batch-demo.jsonl
+├── tests/unit/             # 346 bài kiểm thử (17 tệp)
 ├── results/botsv1-peak-run/# kết quả đã commit
 └── docs/                   # BAO-CAO-TONG-HOP.md, HUONG-DAN-SU-DUNG.md, LUONG-HOAT-DONG.md, thesis/, images/
 ```
@@ -278,6 +304,11 @@ Bảng: Thuật ngữ và từ viết tắt
 | ABLE | Actor, Behavior, Location, Evidence: mô hình mô tả giả thuyết của PEAK |
 | Advisor | Lời gọi LLM sinh bước tiếp theo, câu hỏi và rủi ro; không đổi kết luận |
 | Adapter | Lớp truy cập telemetry (CDB/SQLite; adapter Splunk chỉ còn trong lịch sử git) |
+| Harness | Khung chạy tác tử: vòng lặp có chặn + hợp đồng một bước + registry tool, không chứa kiến thức săn |
+| Grounding | Cơ chế buộc kết luận trích dẫn `obs_id` và `quote` có thật trong quan sát đã ghi |
+| Quan sát untrusted | Đầu ra của tool (dữ liệu có thể do kẻ tấn công kiểm soát), bọc trong `<untrusted_observation>` |
+| Redaction | Thay giá trị nhận dạng (host, user, IP, email, MAC; domain tuỳ chọn) bằng token trước khi gửi LLM, khôi phục khi in báo cáo |
+| Authorizer | Hook của SQLite giới hạn câu lệnh được chạy trên một kết nối (ở đây: chỉ `SELECT` trên bảng `events`) |
 | ATT&CK | Cơ sở tri thức chiến thuật và kỹ thuật của MITRE |
 | BOTS | Boss of the SOC, bộ dữ liệu và cuộc thi của Splunk |
 | CIM | Common Information Model của Splunk: tên trường chuẩn dùng trong truy vấn của kế hoạch |

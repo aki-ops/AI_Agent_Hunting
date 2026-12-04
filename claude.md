@@ -3,8 +3,9 @@
 Read `context.md` first, then `docs/LUONG-HOAT-DONG.md` (flows + where each piece lives) and
 `docs/BAO-CAO-TONG-HOP.md` (status, evidence, roadmap). The v6 engine (ClaimGraph / CapabilityGraph) was
 removed; code and documents are in git history (`git checkout v6-engine-final`, commit `9d49fe1`).
-The current direction is Prepare-only from public PoCs (`main.py plan | verify | schema`).
-The PoC -> Execute -> Act pipeline below is kept as a local lab harness on public BOTS v1 data.
+The current direction is Prepare-only from public PoCs (`main.py plan | bind | verify | check | schema`).
+The PoC -> Execute -> Act pipeline below is kept as a local lab harness on public BOTS v1 data; on top of it,
+`main.py agent` runs the base agent harness (`src/hunting/harness/`) against read-only local telemetry.
 Only three files live in `docs/` outside `docs/thesis/`: the report, the usage guide and the flow map.
 
 ---

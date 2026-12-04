@@ -2,7 +2,7 @@
 
 - **Trạng thái:** báo cáo hợp nhất (thay cho các bản rời trước đây)
 - **Nhánh:** `huy` · **Ngày:** 2026-12-04
-- **Kiểm thử tại thời điểm viết:** `pytest tests -q` → **344 passed**, `ruff check` sạch
+- **Kiểm thử tại thời điểm viết:** `pytest tests -q` → **346 passed** (17 tệp), `ruff check` sạch
 - **Tài liệu liên quan:** [`HUONG-DAN-SU-DUNG.md`](HUONG-DAN-SU-DUNG.md) (cách chạy), [`LUONG-HOAT-DONG.md`](LUONG-HOAT-DONG.md) (luồng + vị trí mã)
 
 ## 0. Quy ước trung thực
@@ -226,8 +226,8 @@ Bộ injection chưa chạy thật vì chưa có credit API; nó đang là task 
 |---|---|---|---|
 | **L1 — vòng lặp** | model tự chọn bước tiếp qua tool | có `Harness.run`, sửa lời gọi hỏng, chặn gọi trùng, chặn số bước | **Đạt** |
 | **L2 — được dự án dùng** | có lệnh, có tool thật, có bằng chứng | `main.py agent` sinh transcript + trace, chạy trên CDB thật | **Đạt** (2026-11-23) |
-| **L3 — harness vận hành được** | chịu lỗi, có trần, tái lập, đo được, có người duyệt | xem 7.4 (H1–H6) + ba dòng 10/13/15 ở 7.2 | **Đạt** |
-| **L4 — điều phối** | nhiều task, nhiều tool/bước, chạy hàng loạt | xem 7.4 (H7–H9) | **Đạt** |
+| **L3 — harness vận hành được** | chịu lỗi, có trần, tái lập, đo được, có người duyệt | xem 7.2, dòng 1–15 | **Đạt** |
+| **L4 — điều phối** | nhiều task, nhiều tool/bước, chạy hàng loạt | xem 7.2, dòng 8, 16 và 21 | **Đạt** |
 | **L5 — tin cậy trên dữ liệu không tin cậy** | tool chỉ đọc được ép ở tầng DB; quan sát là dữ liệu không tin cậy; kết luận phải trích dẫn quan sát thật; có trần thời gian toàn task và `run_id` | `CdbAdapter(read_only=True)` + authorizer; `wrap_observation`; `check_grounding`; `--deadline`; `Harness.run_id`; test trong `test_harness.py` / `test_agent_and_conventions.py` | **Đạt** (2026-12-04) |
 
 L5 đạt ở mức **cơ chế**, không phải đã kín mọi đường: `--redact` che được host/user/IP/email/MAC (kể cả khi nằm trong cmdline) và che domain khi bật `--redact-domains`, nhưng không che mọi free text hay file path chưa học; grounding kiểm `quote` và chỉ **cảnh báo** số chưa đối chiếu; bộ task injection đã có nhưng chưa chạy live vì hết credit.
@@ -297,17 +297,16 @@ Thang này đo **harness**, không đo năng lực săn tìm mối đe dọa; d�
 
 ### 7.4. Việc còn lại để thành harness hoàn chỉnh
 
+Các mã H1–H9 đã đóng trong đợt trước (commit ghi ở 7.3). Bảng dưới là việc **còn lại** tính đến 2026-12-04, xếp theo thứ tự nên làm.
+
 | Mã | Việc | Vì sao | Nghiệm thu | Công |
 |---|---|---|---|---|
-
-
-
-
-
-
-
-
-Đã xong **H1–H9**: không còn việc nào trong bảng này.
+| R1 | Chạy lại bộ đánh giá 11 task + bộ injection trên code hiện tại | mọi số 11/11 hiện là baseline 2026-12-01, đo **trước** grounding và trước khoá chỉ đọc; lần chạy 2026-12-04 dừng ở bước 0 vì `402` | `scripts/eval_agent.py` và `--tasks eval/injection-tasks.jsonl` ra báo cáo mới, ghi ngày + `run_id` | 1 giờ (cần credit API) |
+| R2 | Cổng người duyệt **chặn** trước khi chuyển IR hoặc tạo detection | hiện `human_review` chỉ là metadata điền sau; agent không dừng chờ duyệt | chạy `agent` có `--approve escalate` thì lượt dừng ở trạng thái `pending_review`, ghi lý do chấp nhận/từ chối | 1 ngày |
+| R3 | Sinh artifact pha Act của PEAK (detection/backlog/gaps) từ kết luận `final` | `agent` hiện chỉ ra câu trả lời + `evidence`, chưa ra sản phẩm bàn giao | `final` có thể kèm `detections[]`/`backlog[]`, ghi ra `act/` và kiểm bằng schema | 2–3 ngày |
+| R4 | Mở redaction sang free text (`cmdline`, `file_path`, URL) hoặc chế độ `--redact-strict` | nay chỉ che giá trị đã học + IPv4/IPv6/email/MAC; chuỗi tự do vẫn lọt | test: một `cmdline` chứa path nội bộ không học được cũng bị thay token | 1 ngày |
+| R5 | Siết grounding: `quote` tối thiểu (ví dụ ≥ 8 ký tự) và kiểm số **có ngữ cảnh** | `quote: "1"` hiện vẫn qua; số chỉ được cảnh báo | test âm: quote quá ngắn bị từ chối; `numbers_unverified` có test riêng | nửa ngày |
+| R6 | Thêm nguồn cho bảng baseline/M-ATH (bước PEAK khác nhau) | hiện một vòng lặp chung cho cả ba loại săn | thêm được một bước mới mà không sửa `Harness` | 2 ngày |
 
 ### 7.5. Điều kiện tuyên bố "harness hoàn chỉnh"
 
@@ -343,7 +342,7 @@ Thang này đo **harness**, không đo năng lực săn tìm mối đe dọa; d�
 | 1 | Chạy thật trên Splunk; đo và cắt token đọc schema | 4/4 kế hoạch chạy hết; `cost_verdict`; token giảm ≥ 40% | 2–3 tuần |
 | 2 | Act thật: truyền `live_checker`, CLI `act`, backlog cấp hunt, stakeholder 1 trang, gói IR | 3 `kind` gọi được từ CLI; escalate sinh đủ gói | 0,5–1 tuần |
 | 3 | `scope.yaml` + `max_duration` thành đầu vào thật | scope rỗng → "không áp dụng", không sinh 18 truy vấn | 1 tuần |
-| 4 | **M-LTH** và hoàn chỉnh harness | bản đầu đã chạy (mục 4.5); phần còn lại theo mã H1–H9 ở mục 7.4, tuyên bố xong khi tick đủ 8 dòng ở 7.5 | 1–1,5 tuần |
+| 4 | **M-LTH** và hoàn chỉnh harness | 9/9 điều kiện ở 7.5 đã đạt; làm tiếp R1–R6 ở 7.4 (chạy lại eval, cổng duyệt thật, artifact Act) | 1–1,5 tuần |
 | 5 | Baseline hunting | lệch cấy vào dữ liệu thử được phát hiện | 1–1,5 tuần |
 | 6 | Vòng tri thức: ghi quyết định của người, đo tỉ lệ chấp nhận gợi ý | báo cáo tháng, không cần LLM tổng hợp | 2 tuần |
 

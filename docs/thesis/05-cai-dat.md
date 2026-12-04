@@ -165,7 +165,7 @@ Mô-đun `report.py` dựng báo cáo Markdown bằng tiếng Việt với các 
 
 ## 5.9. Kiểm thử
 
-Bộ kiểm thử gồm 146 bài, tất cả chạy được và đều đạt (sau khi gỡ adapter Splunk không còn bài nào bị bỏ qua); mã kiểm tra tĩnh `ruff` không báo lỗi. Các bài của pipeline PoC (`tests/unit/test_pipeline.py`, `tests/unit/test_scope_and_caps.py` và `tests/unit/test_llm_ops.py`) kiểm tra:
+Bộ kiểm thử gồm 346 bài trên 17 tệp, tất cả chạy được và đều đạt (sau khi gỡ adapter Splunk không còn bài nào bị bỏ qua); mã kiểm tra tĩnh `ruff` không báo lỗi. Các bài của pipeline PoC (`tests/unit/test_pipeline.py`, `tests/unit/test_scope_and_caps.py` và `tests/unit/test_llm_ops.py`) kiểm tra:
 
 - **Luật khuyến nghị:** 11 tổ hợp tham số (bằng chứng × judge) ứng với bảng luật; chuỗi một phần không escalate dù judge tin cậy cao; trần độ tin cậy khi chưa có bước kiểm tra kết quả và mở trần khi có.
 - **Rỗng không thành sạch:** thiếu nguồn cho `COLLECT_DATA_THEN_RERUN` với câu cảnh báo.
@@ -205,4 +205,20 @@ Nếu có vấn đề (JSON hỏng, truy vấn bị loại, thiếu giai đoạn
 
 ### 5.10.4. Xác minh và dòng lệnh
 
-`verify` (`plan/verify.py`, khoảng 365 dòng) hiện thực các bước ở mục 4.9.4 bằng mã thuần. `extract_leads` chỉ đọc các truy vấn trúng; `_pivot_stages` dựng ba giai đoạn pivot từ mẫu cố định, mỗi giá trị đi qua `spl_literal`. `plan_cli.py` cung cấp ba lệnh: `plan` (thu thập, lập kế hoạch và ghi `plan.json`, `plan.md`, `queries.spl`, `result.template.json`, các tệp `peak_*.md` và hai schema), `verify` (đọc kế hoạch và kết quả, ghi `verification.md`, `verification.json` và nếu cần thư mục vòng kế tiếp `iterN/`) và `schema`. Cờ `--no-peak` bỏ PEAK để chạy nhanh và ít token; không cấu hình LLM thì `plan` vẫn thu thập và lưu tình báo rồi dừng với mã thoát 3, còn `verify` và `schema` không cần LLM. Phần mới có 48 bài kiểm thử (`test_intel_plan.py` 40 bài và `test_plan_language_parent.py` 8 bài), không gọi mạng thật hay LLM thật: dùng phiên HTTP giả và bộ gọi LLM kịch bản.
+`verify` (`plan/verify.py`, khoảng 365 dòng) hiện thực các bước ở mục 4.9.4 bằng mã thuần. `extract_leads` chỉ đọc các truy vấn trúng; `_pivot_stages` dựng ba giai đoạn pivot từ mẫu cố định, mỗi giá trị đi qua `spl_literal`. `plan_cli.py` cung cấp ba lệnh: `plan` (thu thập, lập kế hoạch và ghi `plan.json`, `plan.md`, `queries.spl`, `result.template.json`, các tệp `peak_*.md` và hai schema), `verify` (đọc kế hoạch và kết quả, ghi `verification.md`, `verification.json` và nếu cần thư mục vòng kế tiếp `iterN/`) và `schema`. Cờ `--no-peak` bỏ PEAK để chạy nhanh và ít token; không cấu hình LLM thì `plan` vẫn thu thập và lưu tình báo rồi dừng với mã thoát 3, còn `verify` và `schema` không cần LLM. Phần mới có 59 bài kiểm thử (`test_intel_plan.py` 50 bài và `test_plan_language_parent.py` 9 bài), không gọi mạng thật hay LLM thật: dùng phiên HTTP giả và bộ gọi LLM kịch bản.
+
+## 5.11. Cài đặt harness nền và công cụ đọc telemetry
+
+### 5.11.1. Bản đồ mô-đun
+
+Harness nằm trong `src/hunting/harness/` và không import phần còn lại của dự án. `loop.py` chứa bốn thứ: `Tool` (khai báo tên, mô tả, tham số bắt buộc/tuỳ chọn, `read_only`, `timeout_s`, hàm `check` kết quả và hook `cancel`), `ToolRegistry` (đăng ký và sinh khối mô tả đưa vào prompt), `compact` (nén kết quả theo cấu trúc) và `Harness` (vòng lặp). Ba hàm độc lập đi kèm là `wrap_observation` (bọc quan sát thành dữ liệu không tin cậy), `check_grounding` (đối chiếu `evidence` với quan sát) và hằng `SYSTEM` (hợp đồng một bước).
+
+Lớp nối với dự án gồm `tools.py` (ba tool chỉ đọc: `describe_data`, `query_events`, `count_events`), `adapters/cdb_adapter.py` (`select_rows`, `count_events`, `identity_values`, `interrupt`), `redact.py` (`Redactor`, `RedactingAdapter`) và `agent_cli.py` (lệnh `main.py agent`, chạy một câu hỏi hoặc một tệp JSONL). Bộ đánh giá ở `eval/agent_eval.py` (nạp task, chấm điểm, tổng hợp) với runner `scripts/eval_agent.py`.
+
+### 5.11.2. Những điểm cài đặt đáng chú ý
+
+- **Ép chỉ đọc ở tầng DB.** `CdbAdapter(read_only=True)` mở bằng URI `mode=ro`, đặt `PRAGMA query_only` và cài `_select_authorizer`: chỉ `SQLITE_SELECT`, chỉ `SQLITE_READ` trên bảng `events`, và chỉ các hàm trong danh sách an toàn. `select_rows`/`count_events` tự dựng câu lệnh quanh phần `where` của model, nên không chèn được câu lệnh thứ hai; một biểu thức tập hợp bị từ chối; `limit` kẹp ở 200.
+- **Timeout có thể dừng việc đang chạy.** Tool chạy trong một luồng riêng với hạn thời gian; khi hết hạn, harness gọi `Tool.cancel` (được nối vào `sqlite3.interrupt`), nên một truy vấn nặng không tiếp tục ngốn CPU sau khi vòng lặp đã bỏ qua nó.
+- **Grounding có vòng sửa.** `check_grounding` trả về danh sách bằng chứng đã chuẩn hoá, một báo cáo và một câu phản hồi khi sai; harness dùng câu đó làm `complaint` cho lần gọi kế tiếp, nên model sửa được ngay trong cùng lượt chạy thay vì hỏng cả lượt.
+- **Hai chỗ chưa kín.** Hạn toàn task chỉ được kiểm **giữa các bước**, không cắt ngang một lời gọi LLM hay một tool; redaction chỉ che giá trị đã học cùng các mẫu IPv4/IPv6/email/MAC, nên một chuỗi tự do chưa học vẫn có thể rời máy.
+- **Kiểm thử tương ứng.** 54 bài trong `test_harness.py` (vòng lặp, sửa lời gọi, nén, timeout, budget, resume, `system=`, injection, grounding) và 33 bài trong `test_agent_and_conventions.py` (tool, chỉ đọc ở tầng DB, `--redact` qua `select_rows`, lệnh `agent`, cột quảng cáo khớp cột trả về).

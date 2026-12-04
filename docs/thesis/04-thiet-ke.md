@@ -235,3 +235,33 @@ Bảng: Ai tin ai trong luồng Prepare-only
 **Quy trình từng bước cho con người.** Từ kế hoạch, `plan/runbook.py` sinh `RUNBOOK.md` không dùng LLM: R0 duyệt kế hoạch, R1 gắn chỉ mục và thời gian, kiểm tra độ phủ, một bước cho mỗi truy vấn (kèm mục "ghi lại" và "dừng nếu"), một cổng quyết định của người sau mỗi giai đoạn, nộp kết quả, quyết định cuối. Kết quả trả về phải nhắc `plan_digest`, `approved_by`, `approved_at`; thiếu hoặc sai thì `verify` trả `REJECT_RESULTS`. Gợi ý của LLM chỉ được tính khi liệt kê trong `accepted_llm_stages`, và kể cả khi đó kết quả chỉ để tham khảo.
 
 **Kiểm tra SPL hai lần.** `check_spl` chạy lúc lập kế hoạch; lệnh `bind` chạy `lint_bound` trên truy vấn sau khi gắn giá trị thật. `bind` chèn mốc thời gian tuyệt đối, từ chối `index=*`, chỉ mục nội bộ, cửa sổ rộng quá 90 ngày hoặc kết thúc trong tương lai, thiếu `head N`, lệnh giữ cả tập kết quả trong bộ nhớ (`eventstats`, `streamstats`, `mvexpand`, `makemv`), nhóm hoặc khử trùng theo `_raw`, `limit=0` và `sort 0`. Việc từ chối là toàn lô: có lỗi nào thì không ghi file nào.
+
+## 4.10. Thiết kế harness nền cho tác tử
+
+### 4.10.1. Vị trí trong kiến trúc
+
+PEAK chia một cuộc săn thành Prepare, Execute và Act. Luồng Prepare-only ở mục 4.9 giao Execute cho một đội khác, nên dự án không thấy cách các truy vấn được chạy và không học được gì từ lần chạy đó. Harness nền lấp khoảng trống này ở quy mô phòng thí nghiệm: nó cho LLM tự dẫn dắt một cuộc tìm kiếm trên telemetry cục bộ (SQLite của BOTS v1) bằng các tool chỉ đọc. Harness **không** thay luồng Prepare-only và không chứa kiến thức săn; nó chỉ biết một vòng lặp, một hợp đồng bước và các tool do người gọi truyền vào. Nhờ vậy cùng một harness dùng được cho cả ba loại săn của PEAK khi bổ sung tool và bước.
+
+### 4.10.2. Vòng lặp và các trần
+
+Mỗi lượt chạy là một vòng `hỏi → kiểm → gọi tool → quan sát → hỏi lại`, dừng khi có `final`, hết số bước, hết ngân sách token, hết hạn toàn task, hoặc model lỗi. Có sáu trần độc lập: số bước (`max_steps`), số lần sửa một lời gọi hỏng (`attempts`), thời gian mỗi tool (`tool_timeout_s`, kèm hook `cancel` để dừng truy vấn SQLite đang chạy), thời gian cả task (`deadline_s`), ngân sách token của tầng LLM, và ngân sách prompt (24.000 ký tự, rút gọn quan sát cũ theo từng mức). Kết quả dài được nén theo cấu trúc thành `_count` + `_sample` kèm câu `n item(s) omitted`, để model biết mình đang không thấy gì thay vì đọc một khối JSON bị cắt trông như đầy đủ.
+
+### 4.10.3. Hợp đồng một bước
+
+Model trả đúng một object JSON, một trong ba dạng: gọi một tool, gọi nhiều tool độc lập trong cùng bước, hoặc kết luận `final` kèm danh sách bằng chứng. Tên tool và tham số được kiểm với đăng ký tool (tham số bắt buộc, tham số lạ, kết quả rỗng không hợp lệ); sai thì lời gọi được gửi lại kèm lý do cụ thể, quá số lần thì lượt chạy dừng với lỗi đọc được. Tool hỏng trả một quan sát `ERROR[mã]` thay vì làm sập vòng lặp, và một lời gọi trùng tool + tham số với bước ngay trước không được chạy lại. Cách này giữ cho lỗi của model và lỗi của tool là hai loại dữ liệu khác nhau trong trace.
+
+### 4.10.4. Ba tầng chỉ đọc
+
+Nhãn `read_only` trên một tool là khai báo, không phải bảo đảm. Với tool SQL, quyền chỉ đọc được ép ở ba tầng: kết nối mở bằng URI `mode=ro`; phiên đặt `PRAGMA query_only`; và một `authorizer` của SQLite chỉ cho `SELECT`, chỉ cho đọc bảng `events`, và chỉ cho các hàm vô hại. Thêm vào đó, câu lệnh được dựng trong mã (không nhận cả câu SQL), nên không chèn được câu lệnh thứ hai; các toán tử tập hợp `UNION`/`INTERSECT`/`EXCEPT` bị chặn để một dòng không thể tự bịa ra bản ghi; `LIMIT` bị kẹp; và tool đếm chỉ nhóm theo cột trong danh sách cho phép. Hệ quả là một prompt injection trong dữ liệu không thể sửa hay xoá telemetry, cùng lắm làm sai câu trả lời — mà câu trả lời thì còn bị kiểm bằng chứng ở mục sau.
+
+### 4.10.5. Bằng chứng và kiểm grounding
+
+Kết luận `final` phải kèm `evidence`: mỗi mục là một cặp `obs_id` (định danh của một quan sát đã ghi trong lượt chạy) và `quote` (đoạn trích phải xuất hiện trong chính quan sát đó). Một bộ kiểm tất định chạy ngay sau khi model trả lời: thiếu bằng chứng khi đã có quan sát, `obs_id` không tồn tại, hoặc `quote` không khớp đều bị coi là lời gọi hỏng và được gửi lại sửa. Các con số trong câu trả lời được đối chiếu với quan sát; số không tìm thấy chỉ bị ghi vào `numbers_unverified` và cảnh báo, không chặn, vì một số làm tròn hoặc tính ra vẫn có thể đúng. Nguyên tắc giống mục 3: máy kiểm cái kiểm được, người đọc phần còn lại.
+
+### 4.10.6. Quan sát không tin cậy và che dữ liệu
+
+Đầu ra của tool là dữ liệu do kẻ tấn công có thể kiểm soát, nên mỗi quan sát được bọc trong thẻ `<untrusted_observation>` với thẻ giả bên trong bị escape, và system prompt đi qua tham số `system=` riêng thay vì bị nối vào user prompt. Với LLM từ xa, `--redact` thay host, user, IP, email và MAC bằng token ổn định trước khi gửi rồi khôi phục trong báo cáo; `--redact-domains` che thêm cột `domain`. Giới hạn được nói rõ: chuỗi tự do như dòng lệnh hay đường dẫn chưa học vẫn có thể lọt.
+
+### 4.10.7. Người trong vòng lặp và mức hoàn chỉnh
+
+Mỗi lượt chạy ghi `run_id`, transcript và trace; người đọc ghi quyết định của mình vào `human_review` (`--reviewer`, `--decision`). Để tránh tuyên bố hoàn chỉnh theo cảm giác, báo cáo dùng năm mức kiểm được: L1 vòng lặp, L2 được dự án dùng, L3 vận hành được (chịu lỗi, có trần, tái lập, đo được, có người duyệt), L4 điều phối (nhiều task, nhiều tool, chạy hàng loạt), L5 tin cậy trên dữ liệu không tin cậy (ba tầng chỉ đọc, quan sát untrusted, grounding, deadline và `run_id`). Cả năm mức đạt ở mức cơ chế, có kiểm thử; phần đánh giá chất lượng săn còn là việc tiếp theo.

@@ -268,3 +268,25 @@ Bảng: Từ quyết định của `verify` đến việc cần làm
 | `RERUN_INCOMPLETE` | Chạy lại truy vấn lỗi hoặc chưa chạy (kể cả giai đoạn không có truy vấn hợp lệ) |
 | `REFINE` | Giao `iterN/` cho đội thực thi để pivot |
 | `STOP_REVIEW`, `REJECT_RESULTS` | Người đọc quyết định (hết vòng, hết giá trị pivot, hoặc kết quả thuộc kế hoạch khác) |
+
+## 6.11. Chạy harness nền (`main.py agent`)
+
+Lệnh này dùng CSDL cục bộ (mục 6.3) và một LLM trong `.env` (mục 6.2); không cần Splunk.
+
+```bash
+python main.py agent --task "was host imreallynotbatman.com attacked on 2016-08-10?" --redact --max-steps 6
+python main.py agent --tasks-file eval/batch-demo.jsonl --redact --max-steps 4 --token-budget 15000
+python scripts/eval_agent.py                     # bộ 11 task có đáp án -> artifacts/eval/<giờ>/report.md
+```
+
+| Cờ | Mặc định | Tác dụng |
+|---|---|---|
+| `--task`, `--tasks-file` | (một trong hai) | một câu hỏi, hoặc JSONL mỗi dòng `{"id", "question"}` |
+| `--max-steps` | 6 | số bước; bước cuối phải là `final` |
+| `--token-budget` | 0 | trần token mỗi task; chạm trần → `stopped=budget` |
+| `--tool-timeout`, `--deadline` | 60, 0 | hạn mỗi tool (giây) và hạn cả task (giây) |
+| `--redact`, `--redact-domains` | tắt | che host/user/IP/email/MAC; thêm cột `domain` khi cần |
+| `--reviewer`, `--decision`, `--decision-note` | trống | người duyệt ghi quyết định vào `human_review` |
+| `--resume` | tắt | tiếp tục lượt đã dừng (đọc `state.json`) |
+
+Kết quả ở `artifacts/agent/<giờ>/`: `transcript.md` và `result.json` (có `run_id`, `evidence`, `grounding`, `human_review`). Mã thoát: `0` có `final`, `6` hết bước/ngân sách/hạn, `2` thiếu CSDL, `3` không dựng được LLM, `4` model không trả lời hợp lệ sau số lần sửa. Đọc transcript như một người duyệt: câu trả lời có `evidence` trỏ về `obs_id` nào, và những dòng `numbers_unverified` có đáng kiểm tay không.

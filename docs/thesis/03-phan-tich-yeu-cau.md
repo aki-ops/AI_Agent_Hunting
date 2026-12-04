@@ -37,6 +37,8 @@ Bảng: Yêu cầu chức năng
 | FR7 | Xuất báo cáo Markdown và JSON, bản nháp SPL, backlog | Pha Act của PEAK |
 | FR8 | Chạy được hoàn toàn không có LLM | Vấn đề 4 |
 | FR9 | Chọn được mô hình LLM từ dòng lệnh | Vấn đề 4 |
+| FR10 | Lệnh `agent` cho LLM tự tìm kiếm qua tool chỉ đọc trên CDB, trả lời kèm bằng chứng trích dẫn được | Mục tiêu harness |
+| FR11 | Chạy được một câu hỏi hoặc một tệp task, có resume và xuất transcript + `result.json` | Mục tiêu harness |
 
 ## 3.4. Yêu cầu phi chức năng
 
@@ -50,6 +52,9 @@ Bảng: Yêu cầu phi chức năng
 | NFR5 | Hệ thống nhỏ, đọc được | Mã nguồn dưới 10.000 dòng |
 | NFR6 | Khôi phục được engine cũ | Gắn thẻ git `v6-engine-final` |
 | NFR7 | Python 3.12 trở lên | Yêu cầu của PEAK Assistant |
+| NFR8 | Mỗi lượt agent có trần bước, trần thời gian và trần token | Kiểm thử timeout/budget/deadline; `stopped` tương ứng |
+| NFR9 | Tool chỉ đọc được ép ở tầng cơ sở dữ liệu, không chỉ bằng nhãn | Test với `DELETE`, `sqlite_master`, câu lệnh thứ hai, `UNION` |
+| NFR10 | Kết luận phải trích dẫn quan sát thật; quan sát là dữ liệu không tin cậy | `check_grounding`, `wrap_observation`; test injection và test quote bịa |
 
 ## 3.5. Các phương án thiết kế
 

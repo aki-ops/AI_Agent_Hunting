@@ -98,12 +98,12 @@ flowchart TD
 | 8e | Bọc quan sát là dữ liệu không tin cậy | `harness/loop.py::wrap_observation` (`<untrusted_observation>` + escape tag giả); `SYSTEM` đi qua `system=` |
 | 8f | Kiểm bằng chứng của `final` | `harness/loop.py::check_grounding`: mỗi `evidence` phải trỏ `obs_id` có thật và `quote` phải nằm trong quan sát đó; thiếu bằng chứng khi đã có quan sát → gửi lại sửa. Số trong `final` không thấy trong quan sát → chỉ cảnh báo `numbers_unverified`, không chặn |
 | 8g | Trần thời gian cả task + `run_id` | `harness/loop.py::Harness.run` (`deadline_s` → `stopped=deadline`), `Harness.run_id` ghi vào mọi trace, `result.json` và `state.json` |
-| 10 | Người duyệt ghi quyết định | `agent_cli.py::main` → `human_review` trong `result.json` |
 | 9 | Trace tool/step/final | `harness/loop.py::Harness._trace` (mỗi dòng có `run_id`) |
-| 10 | Ghi bằng chứng | `agent_cli.py::_write_run` → `transcript.md`, `result.json` (có `run_id`, `evidence`, `grounding`); batch thêm `_summary` → `summary.md` |
-| 10b | Lưu/tiếp tục lượt chạy | `harness/loop.py::Harness._load_state`, `_save_state`; CLI: `--resume`, `agent_cli.py::_finished_row` |
+| 10 | Ghi kết quả + bằng chứng | `agent_cli.py::_write_run` → `transcript.md`, `result.json` (có `run_id`, `evidence`, `grounding`); batch thêm `_summary` → `summary.md` |
+| 11 | Người duyệt ghi quyết định | `agent_cli.py::main` → `human_review` trong `result.json` |
+| 12 | Lưu/tiếp tục lượt chạy | `harness/loop.py::Harness._load_state`, `_save_state`; CLI: `--resume`, `agent_cli.py::_finished_row` |
 
-Mức hoàn chỉnh của luồng này và các việc còn lại: xem `BAO-CAO-TONG-HOP.md` mục 7 (bảng H1–H9, điều kiện tuyên bố xong).
+Mức hoàn chỉnh của luồng này và các việc còn lại: xem `BAO-CAO-TONG-HOP.md` mục 7 (5 mức L1–L5, ma trận năng lực 22 dòng, việc còn lại ở 7.4, điều kiện tuyên bố xong ở 7.5).
 
 **Hình 2. Luồng C.**
 
@@ -171,7 +171,7 @@ flowchart TD
 | `results/` | kết quả đã kiểm chứng, đưa vào báo cáo |
 | `artifacts/` | đầu ra chạy (git-ignored): `plans/`, `runs/`, `.cache/intel`, `.cache/llm`, `traces/` |
 | `data/` | SQLite lớn (git-ignored) |
-| `tests/unit/` | 344 test; xem bảng nhóm test trong `HUONG-DAN-SU-DUNG.md` |
+| `tests/unit/` | 346 test (17 tệp); xem bảng nhóm test trong `HUONG-DAN-SU-DUNG.md` |
 | `docs/thesis/` | luận văn (chương md + script dựng docx/pdf) |
 
 ## 8. Muốn sửa X thì vào đâu

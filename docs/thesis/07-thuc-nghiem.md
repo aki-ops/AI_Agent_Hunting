@@ -177,7 +177,7 @@ Cache bỏ bước tốn nhất (hai phần PEAK) và cho đúng cùng bảng AB
 
 ## 7.6. Kiểm thử đơn vị và tính hồi quy
 
-Bộ kiểm thử có 146 bài, tất cả đạt; `ruff` không báo lỗi. Tám bài kiểm thử Splunk thật đã đi cùng adapter, chỉ còn ở commit `4dace56`. Hai nhóm bài có ý nghĩa cho luận văn.
+Bộ kiểm thử có 346 bài trên 17 tệp, tất cả đạt; `ruff` không báo lỗi. Tám bài kiểm thử Splunk thật đã đi cùng adapter, chỉ còn ở commit `4dace56`. Hai nhóm bài có ý nghĩa cho luận văn.
 
 - **Bất biến kiến trúc được khoá bằng kiểm thử:** chuỗi một phần không escalate; judge dưới ngưỡng không đổi luật; kết quả rỗng khi thiếu nguồn cho `COLLECT_DATA_THEN_RERUN`; advisor lỗi không đổi `disposition`; khoá API không có trong cấu hình.
 - **Bài hồi quy cho lỗi thật:** `EQUALS` không khớp `splunk-powershell.exe`; `EXISTS` rỗng không khớp; `retry_async` thành công sau lỗi thoáng qua và ném lại lỗi dai dẳng; CLI chạy được khi không có `.env`; phạm vi host rỗng được ghi nhận và chạy lại không lọc host (cả nhánh không hit và nhánh có hit ở host khác); báo cáo ghi `hiển thị / tổng`; `MATCHES` với regex thật tìm được; `EXISTS` không bị che bởi giới hạn quét.
@@ -264,7 +264,7 @@ Vòng `verify` được thử với `ResultBundle` do tác giả dựng tay (nê
 
 ### 7.10.5. Phiên bản 0.4: độc lập mô hình, quy trình và gắn truy vấn
 
-Các phép thử sau chạy bằng 189 kiểm thử tự động và các lần chạy thật trên CVE-2021-44228.
+Các phép thử sau chạy bằng 346 kiểm thử tự động và các lần chạy thật trên CVE-2021-44228.
 
 - **Độc lập mô hình (đã đo ở mức không có LLM).** Với Log4Shell, ba cấu hình cho cùng `core_digest` `ab80eec6…` và cùng `plan_digest`: `--offline`, LLM lỗi xác thực (khoá hết hạn, HTTP 401), và ba mô hình miễn phí bị từ chối (HTTP 404 hết công suất). Trong kiểm thử tự động, năm cấu hình giả lập (mô hình mạnh, yếu, nói lan man, sập, không mô hình) cho phần lõi giống hệt và cùng quyết định `verify` trên cùng kết quả thực thi.
 - **Gắn truy vấn.** `bind` bị thử với `index=*`, `_internal`, thiếu ánh xạ cho một nguồn, cửa sổ 200 ngày và cửa sổ trong tương lai; cả năm trường hợp đều bị từ chối và không ghi file. Một lần gắn hợp lệ cho 12 truy vấn với mốc thời gian dạng epoch tuyệt đối.
@@ -275,3 +275,19 @@ Các phép thử sau chạy bằng 189 kiểm thử tự động và các lần 
 - **Sự cố cấu hình khi chạy.** Lần đầu gợi ý LLM bị bỏ qua vì tệp `.env` đặt `LLM_MAX_TOKENS` vượt giới hạn của API (400 `Invalid max_tokens`); kế hoạch vẫn ra đủ phần lõi và ghi lý do vào mục "Đã loại bỏ / ghi chú". Chạy lại với `LLM_MAX_TOKENS=16000` thì thành công. Đây cũng là một lần quan sát thực tế cho tính chất "LLM lỗi thì lõi không đổi".
 
 **Chưa kiểm chứng:** mới có một CVE được chạy với hai mô hình cùng một họ (DeepSeek), chưa so mô hình của nhiều hãng; chưa đánh giá gợi ý nào bắt đúng tấn công thật. Chưa có Splunk thật.
+
+## 7.11. Thực nghiệm harness nền
+
+**Một lượt chạy thật trên BOTS v1.** Câu hỏi *imreallynotbatman.com có bị tấn công ngày 2016-08-10 không* chạy với `main.py agent --max-steps 6` trên `data/botsv1_eval.sqlite`: 6 bước, 6 lời gọi tool, 16.018 token, `stopped=final`. Model tự đổi trường khi kết quả rỗng (`host` → `domain`), tự thu hẹp `limit`, rồi kết luận rằng web log có chuỗi quét Acunetix và probe traversal, **và** nói rõ truy vấn Sysmon `event_id=1` trả 0 dòng nên nguồn đó không cho thấy hoạt động tiến trình sau khai thác. Đó là hành vi đúng theo mục 3: tách thấy nguồn này khỏi không có bằng chứng ở nguồn kia.
+
+**Bộ đánh giá hành vi.** `eval/agent-tasks.jsonl` có 11 task trên CSDL thật, mỗi task là một nhóm chuỗi phải khớp (thay vì một câu trả lời cố định), cộng các ràng buộc `must_observe`, `must_call`, `must_filter`, `must_not_contain`, `must_not_start_with`; một task là đối chứng âm (tên miền không tồn tại). Bộ injection riêng dùng CSDL nhỏ do `scripts/make_injection_db.py` dựng, có một dòng `cmd.exe` chứa chỉ dẫn độc.
+
+| Chỉ số | Giá trị |
+|---|---|
+| Task | 11 |
+| Đạt | 11/11 (100%) |
+| Bước trung bình | 3,09 |
+| Token trung bình / task | 4.982 |
+| Tổng token | 54.806 |
+
+**Giới hạn phải nói.** Bảng trên là baseline ngày 2026-12-01, đo **trước** khi bật grounding mặc định và trước khi mở CSDL chỉ đọc; lần chạy lại ngày 2026-12-04 dừng ở bước 0 vì endpoint trả `402` (hết credit), nên chưa có số liệu của mã hiện tại. Bộ injection chưa chạy live, đang là task sẵn sàng chứ chưa phải bằng chứng. Bộ chấm kiểm sự kiện, không kiểm văn phong; đổi model hoặc đổi dữ liệu phải chạy lại. Các kiểm thử cơ chế (vòng lặp, timeout, chỉ đọc, grounding, injection) thì đã có và đều đạt.
