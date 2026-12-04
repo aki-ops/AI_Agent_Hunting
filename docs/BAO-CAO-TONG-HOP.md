@@ -2,7 +2,7 @@
 
 - **Trạng thái:** báo cáo hợp nhất (thay cho các bản rời trước đây)
 - **Nhánh:** `huy` · **Ngày:** 2026-12-04
-- **Kiểm thử tại thời điểm viết:** `pytest tests -q` → **339 passed**, `ruff check` sạch
+- **Kiểm thử tại thời điểm viết:** `pytest tests -q` → **344 passed**, `ruff check` sạch
 - **Tài liệu liên quan:** [`HUONG-DAN-SU-DUNG.md`](HUONG-DAN-SU-DUNG.md) (cách chạy), [`LUONG-HOAT-DONG.md`](LUONG-HOAT-DONG.md) (luồng + vị trí mã)
 
 ## 0. Quy ước trung thực
@@ -131,7 +131,7 @@ flowchart TD
 
 ### 4.5. M-LTH đã chạy được (harness + tool thật)
 
-`main.py agent` nối harness với hai tool chỉ đọc trên CDB (`describe_data`, `query_events`). Chạy thật trên `data/botsv1_eval.sqlite`, câu hỏi *"imreallynotbatman.com có bị tấn công 2016-08-10 21:36–22:00Z không?"*:
+`main.py agent` nối harness với ba tool chỉ đọc trên CDB (`describe_data`, `query_events`, `count_events`). Chạy thật trên `data/botsv1_eval.sqlite`, câu hỏi *"imreallynotbatman.com có bị tấn công 2016-08-10 21:36–22:00Z không?"*:
 
 - 6 bước, 6 lời gọi, 16.018 token, `stopped=final`.
 - Model tự đổi trường khi câu trả lời rỗng (`host` → `domain`), tự thu hẹp (`limit 200` → `50`), rồi tự kết luận: thấy chuỗi Acunetix + probe traversal trong web log, **và** nói rõ truy vấn Sysmon `event_id=1` trả 0 dòng nên “dữ liệu này không cho thấy hoạt động tiến trình sau khai thác”.
@@ -211,7 +211,7 @@ Bộ injection chưa chạy thật vì chưa có credit API; nó đang là task 
 |---|---|---|
 | Hypothesis-driven | Người săn đặt giả thuyết từ PoC | **Đã có** (hướng chính) |
 | **M-ATH** (Model-Assisted) | Mô hình **hỗ trợ** xếp hạng/phân loại trên tập ứng viên | **Một phần**: `poc/judge.py` đã đúng hình dạng (verdict + đa số phiếu + fail-closed); thiếu **bộ sinh ứng viên** |
-| **M-LTH** (Model-Led) | Model **dẫn dắt**: tự chọn việc để xem | **Đã chạy được**: `main.py agent` + 2 tool chỉ đọc trên CDB; mới là bản đầu, tool còn ít |
+| **M-LTH** (Model-Led) | Model **dẫn dắt**: tự chọn việc để xem | **Đã chạy được**: `main.py agent` + 3 tool chỉ đọc trên CDB (kể cả đếm theo nhóm); mới là bản đầu, tool còn ít |
 | Baseline | So với đường cơ sở | **Một phần**: `act.py` có định dạng đầu ra; thiếu bộ dựng baseline |
 
 Điểm cần nói rõ trong mọi báo cáo: **M-ATH hiện tại không phải agent** — nó là bộ phân loại được gọi sau một lượt chạy tất định. Chỉ khi nối harness + tool truy vấn mới thành M-LTH.
@@ -230,7 +230,7 @@ Bộ injection chưa chạy thật vì chưa có credit API; nó đang là task 
 | **L4 — điều phối** | nhiều task, nhiều tool/bước, chạy hàng loạt | xem 7.4 (H7–H9) | **Đạt** |
 | **L5 — tin cậy trên dữ liệu không tin cậy** | tool chỉ đọc được ép ở tầng DB; quan sát là dữ liệu không tin cậy; kết luận phải trích dẫn quan sát thật; có trần thời gian toàn task và `run_id` | `CdbAdapter(read_only=True)` + authorizer; `wrap_observation`; `check_grounding`; `--deadline`; `Harness.run_id`; test trong `test_harness.py` / `test_agent_and_conventions.py` | **Đạt** (2026-12-04) |
 
-L5 đạt ở mức **cơ chế**, không phải đã kín mọi đường: `--redact` chưa phủ cmdline/domain/free text, grounding mới kiểm `quote` chứ chưa kiểm từng con số, và chưa có task injection trong bộ eval chạy thật.
+L5 đạt ở mức **cơ chế**, không phải đã kín mọi đường: `--redact` che được host/user/IP/email/MAC (kể cả khi nằm trong cmdline) và che domain khi bật `--redact-domains`, nhưng không che mọi free text hay file path chưa học; grounding kiểm `quote` và chỉ **cảnh báo** số chưa đối chiếu; bộ task injection đã có nhưng chưa chạy live vì hết credit.
 
 #### Điểm nhanh (thang 100, nội bộ)
 
@@ -240,13 +240,13 @@ Thang này đo **harness**, không đo năng lực săn tìm mối đe dọa; d�
 |---|---:|---:|---|
 | Vòng lặp, hợp đồng bước, tool registry | 20 | 20 | `run`, parse + sửa, chặn trùng, `max_steps`, policy tool |
 | Chịu lỗi + trần thời gian/ngân sách | 15 | 14 | timeout dừng được SQLite; deadline chỉ kiểm giữa các bước |
-| An toàn dữ liệu | 15 | 12 | read-only 3 lớp; redaction mới phủ host/user/IP |
+| An toàn dữ liệu | 15 | 13 | read-only 3 lớp; redaction phủ host/user/IP/email/IPv6/MAC, domain tùy chọn |
 | Bằng chứng + grounding | 15 | 12 | quote phải có thật; số chưa đối chiếu chỉ cảnh báo |
 | Chống prompt injection | 10 | 9 | wrap + `system=` + test; có bộ task injection + DB mẫu, chưa chạy live |
 | Vận hành: trace, `run_id`, batch, resume | 10 | 10 | đủ |
 | Đánh giá hành vi | 10 | 6 | 11 task/1 bộ dữ liệu, baseline cũ, chưa chạy lại được (`402`) |
 | Tài liệu + tái lập | 5 | 4 | đã đồng bộ; số liệu eval còn là baseline |
-| **Tổng** | **100** | **87** | |
+| **Tổng** | **100** | **88** | |
 
 ### 7.2. Ma trận năng lực
 
@@ -268,11 +268,12 @@ Thang này đo **harness**, không đo năng lực săn tìm mối đe dọa; d�
 | 14 | Chính sách tool | Đủ (H5) | `Harness(allow_tools=..., require_read_only=True)` kiểm **trước** lần gọi đầu; allowlist sai tên là lỗi | — |
 | 15 | Người trong vòng lặp (agent) | Đủ | `--reviewer/--decision/--decision-note` → khối `human_review` trong `result.json`; mặc định in nhắc "advisory, a person decides" | — |
 | 16 | Đánh giá hành vi | Đủ (H6) | `eval/agent-tasks.jsonl` (11 task), `eval/injection-tasks.jsonl` + `scripts/make_injection_db.py`, `scripts/eval_agent.py`; task có `must_observe`/`must_call`/`must_filter`/`must_not_contain`/`must_not_start_with`/`require_grounding`, grounding mặc định, deadline, task lỗi không dừng cả bộ; baseline **11/11**, 3,09 bước, 4.982 token/task ở `results/agent-eval-2026-12-01/` | baseline đo trước grounding; chưa chạy lại được vì `402` hết credit; mẫu còn nhỏ, một bộ dữ liệu |
-| 17 | Nền tảng chỉ đọc thật (không chỉ nhãn) | Đủ | `CdbAdapter(read_only=True)`: `mode=ro`, `PRAGMA query_only`, `set_authorizer` chỉ cho bảng `events`; `select_rows` chặn `UNION`/`INTERSECT`/`EXCEPT`; timeout gọi `interrupt()` | query rất nặng vẫn tốn CPU cho tới khi SQLite nhận interrupt |
-| 18 | Che dữ liệu trước khi gửi LLM | Đủ | `agent_cli` bọc `RedactingAdapter`; `identity_values()` học host/user từ DB trước prompt đầu; hook `select_rows` học thêm; `PeakLlm` mask prompt và unmask reply | không che cmdline/domain/free text; `--redact` thêm ~3s khởi động trên CDB 4,4M dòng |
+| 17 | Nền tảng chỉ đọc thật (không chỉ nhãn) | Đủ | `CdbAdapter(read_only=True)`: `mode=ro`, `PRAGMA query_only`, `set_authorizer` chỉ cho bảng `events`; `select_rows`/`count_events` chặn `UNION`/`INTERSECT`/`EXCEPT` và câu lệnh thứ hai; timeout gọi `interrupt()` | query rất nặng vẫn tốn CPU cho tới khi SQLite nhận interrupt |
+| 18 | Che dữ liệu trước khi gửi LLM | Đủ | `agent_cli` bọc `RedactingAdapter`; `identity_values()` học host/user (và domain khi bật) trước prompt đầu; hook `select_rows` học thêm; `PeakLlm` mask prompt và unmask reply; mask IPv4/IPv6/email/MAC trong mọi text | không che mọi free text/file path chưa học; domain chỉ che khi `--redact-domains`; `--redact` thêm ~3s khởi động trên CDB 4,4M dòng |
 | 19 | Hợp đồng bằng chứng + kiểm grounding | Đủ | `final` có `evidence[{obs_id, quote}]`; `check_grounding` đối chiếu quan sát, thiếu/bịa → gửi lại sửa; số không thấy trong quan sát → `numbers_unverified` (cảnh báo) | số chưa đối chiếu chỉ cảnh báo, không chặn |
 | 20 | Quan sát là dữ liệu không tin cậy | Đủ | `wrap_observation` escape tag giả; `SYSTEM` qua `system=`; test injection trong `test_harness.py`; bộ task + CDB injection sẵn sàng | bộ injection chưa chạy live vì hết credit |
 | 21 | Trần thời gian cả task + định danh lượt chạy | Đủ | `--deadline` → `stopped=deadline`; `Harness.run_id` vào trace, `result.json`, `state.json` | deadline chỉ kiểm trước mỗi bước, không cắt giữa lời gọi LLM/tool |
+| 22 | Đếm chính xác theo nhóm | Đủ | `CdbAdapter.count_events` + tool `count_events`: `COUNT(*)`, `GROUP BY` một cột trong allowlist, `LIMIT` ≤ 50, trả `truncated`; dùng chung guard `where` với `select_rows` | chỉ nhóm theo cột ít giá trị; chưa có time-bucket tự động |
 
 ### 7.3. Đã xong trong đợt này
 

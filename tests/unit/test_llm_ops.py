@@ -339,6 +339,30 @@ def test_redactor_edge_cases():
     assert r.unmask("<HOST_1> / HOST_1 / <HOST_9>") == "srv-1 / srv-1 / <HOST_9>"  # unknown tokens are left alone
 
 
+def test_redactor_masks_emails_ipv6_and_macs_but_not_clock_times():
+    r = Redactor()
+    text = ("mail alice@corp.example from fe80::1a2b:3c4d on 00-1A-2B-3C-4D-5E at 21:36:00 "
+            "and 10.1.2.3")
+    masked = r.mask(text)
+    for secret in ("alice@corp.example", "fe80::1a2b:3c4d", "00-1A-2B-3C-4D-5E", "10.1.2.3"):
+        assert secret not in masked
+    assert "21:36:00" in masked  # a clock time has two colons, not eight
+    assert r.unmask(masked) == text
+
+
+def test_domains_are_masked_only_when_the_caller_asks_for_it():
+    rows = [{"domain": "imreallynotbatman.com"}]
+    plain = Redactor()
+    plain.learn_rows(rows)
+    assert plain.mask("visit imreallynotbatman.com") == "visit imreallynotbatman.com"
+
+    r = Redactor(mask_domains=True)
+    r.learn_rows(rows)
+    masked = r.mask("visit imreallynotbatman.com")
+    assert "imreallynotbatman.com" not in masked and "<DOMAIN_1>" in masked
+    assert r.unmask(masked) == "visit imreallynotbatman.com"
+
+
 # --- temperature -----------------------------------------------------------------------
 
 def test_temperature_is_sent_and_dropped_once_a_model_rejects_it(monkeypatch, tmp_path: Path):

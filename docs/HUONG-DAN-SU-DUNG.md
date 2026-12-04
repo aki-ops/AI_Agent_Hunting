@@ -15,7 +15,7 @@ cp .env.example .env              # rồi điền LLM_ENDPOINT, LLM_API_KEY, LLM
 Kiểm tra môi trường:
 
 ```bash
-.venv\Scripts\python.exe -m pytest tests -q     # kỳ vọng: 339 passed
+.venv\Scripts\python.exe -m pytest tests -q     # kỳ vọng: 344 passed
 .venv\Scripts\python.exe -m ruff check .
 ```
 
@@ -130,7 +130,7 @@ Kỳ vọng: `20 rules, 0 FAIL`. WARN là ghi chú chất lượng, không phả
 | `--db` | `data/botsv1_eval.sqlite` | CDB để query |
 | `--max-steps` | 6 | số bước; bước cuối phải là `final` |
 | `--token-budget` | 0 (không trần) | chạm trần → `stopped=budget` (trần được kiểm **trước** mỗi lời gọi, nên một lời gọi có thể vượt) |
-| `--tool-timeout` | 60 | giây mỗi lời gọi tool; quá hạn → `ERROR: timeout`, vòng vẫn tiếp. Tool có `cancel` (như `query_events` → SQLite `interrupt`) sẽ dừng việc đang chạy |
+| `--tool-timeout` | 60 | giây mỗi lời gọi tool; quá hạn → `ERROR: timeout`, vòng vẫn tiếp. Tool có `cancel` (như `query_events`/`count_events` → SQLite `interrupt`) sẽ dừng việc đang chạy |
 | `--deadline` | 0 (không trần) | giây cho **cả task**; hết hạn → `stopped=deadline`, không bắt đầu bước mới |
 | `--sample-rows` | 10 | kết quả dài được nén thành `_count` + `_sample` thay vì cắt ký tự |
 | `--reviewer NAME` | (trống) | người duyệt câu trả lời; ghi `human_review` (reviewer, at) vào `result.json` |
@@ -138,12 +138,13 @@ Kỳ vọng: `20 rules, 0 FAIL`. WARN là ghi chú chất lượng, không phả
 | `--tasks-file FILE` | — | chạy hàng loạt: JSONL một `{"id","question"}` mỗi dòng; mỗi task một thư mục con + `summary.md` |
 | `--resume` | tắt | tiếp tục lượt đã dừng trong `--out` (đọc `state.json`); trong batch thì **bỏ qua task đã có `final`** |
 | `--max-tools-per-step` | 4 | số lời gọi tool trong một bước; model gửi `{"tools": [...]}` |
-| `--redact` | tắt | che host/user/IP trước khi gửi model: học host/user phân biệt từ DB ngay trước prompt đầu (thêm ~3s trên CDB 4,4M dòng), rồi học thêm từ mọi dòng tool trả về; mọi IPv4 đều bị mask |
+| `--redact` | tắt | che host/user/IP trước khi gửi model: học host/user phân biệt từ DB ngay trước prompt đầu (thêm ~3s trên CDB 4,4M dòng), rồi học thêm từ mọi dòng tool trả về; mọi IPv4/IPv6, email và MAC đều bị mask, kể cả trong cmdline |
+| `--redact-domains` | tắt | như `--redact` và che thêm cột `domain` (học trước prompt đầu); dùng khi chính tên miền là dữ liệu nhạy cảm, vì che tên miền làm mất tín hiệu săn |
 | `--no-grounding` | tắt (tức đang bật grounding) | không bắt `final` phải kèm `evidence`; chỉ dùng khi thử nghiệm |
 | `--trace` | `artifacts/traces/agent.jsonl` | trace từng bước và từng lời gọi tool; mỗi dòng có `run_id` |
 | `--out` | `artifacts/agent/<thời gian>` | nơi ghi `transcript.md` + `result.json` (có `run_id`, `evidence`, `grounding`) |
 
-Hai tool model có thể gọi: `describe_data` (loại sự kiện, số dòng, khoảng thời gian) và `query_events` (`where` kiểu SQL + `limit` ≤ 200). Mọi truy vấn chỉ đọc: kết nối `mode=ro`, `PRAGMA query_only`, `set_authorizer` chỉ cho bảng `events`; câu lệnh thứ hai, `UNION`/`INTERSECT`/`EXCEPT` và hàm ngoài danh sách bị chặn; `limit` bị kẹp.
+Ba tool model có thể gọi: `describe_data` (loại sự kiện, số dòng, khoảng thời gian), `query_events` (`where` kiểu SQL + `limit` ≤ 200) và `count_events` (đếm chính xác, tùy chọn `group_by` một cột ít giá trị như `event_id`, `host`, `domain`). Mọi truy vấn chỉ đọc: kết nối `mode=ro`, `PRAGMA query_only`, `set_authorizer` chỉ cho bảng `events`; câu lệnh thứ hai, `UNION`/`INTERSECT`/`EXCEPT` và hàm ngoài danh sách bị chặn; `limit` bị kẹp; `group_by` chỉ nhận cột trong danh sách cho phép.
 
 Kỳ vọng của một lượt tốt: model xem dữ liệu → query → **đổi cách lọc khi rỗng** → trả lời kèm `evidence` (`obs_id` + `quote` nằm trong quan sát). `check_grounding` từ chối `final` không có bằng chứng khi đã có quan sát, hoặc có `quote` bịa; model được gửi lại sửa. Số trong `final` không tìm thấy trong quan sát được ghi vào `grounding.numbers_unverified` và cảnh báo trong transcript, nhưng **không chặn** (số làm tròn hoặc tính ra vẫn có thể đúng). Nếu chạm `max_steps`, `stopped=max_steps` và `answer` là suy nghĩ cuối (chưa phải kết luận). Quan sát tool được bọc trong `<untrusted_observation>` và `SYSTEM` đi qua `system=`, không nhét vào user prompt.
 
@@ -231,7 +232,7 @@ Muốn thành M-LTH thật, chỉ cần thêm một tool đọc dữ liệu (ví
 .venv\Scripts\python.exe main.py --poc-dir pocs --db data/botsv1_eval.sqlite
 .venv\Scripts\python.exe main.py --poc pocs/poc-joomla-rce.json --window 2016-08-10T21:36:00Z/2016-08-10T22:00:00Z
 .venv\Scripts\python.exe main.py --poc-dir pocs --offline          # không LLM
-.venv\Scripts\python.exe main.py --poc-dir pocs --redact           # che host/user/IP trước khi gửi LLM
+.venv\Scripts\python.exe main.py --poc-dir pocs --redact           # che host/user/IP/email/MAC trước khi gửi LLM
 ```
 
 Cờ: `--judge-votes N` (mặc định 3), `--token-budget N`, `--no-cache`, `--refresh-prepare`, `--out DIR`.
@@ -272,10 +273,10 @@ Dữ liệu: `data/botsv1_eval.sqlite` (git-ignored). Dựng lại bằng `scrip
 | `test_plan_controls.py` | độc lập model, bind, runbook |
 | `test_conformance.py` | 20 quy tắc + fuzz `verify` |
 | `test_core_coverage.py` | đuôi tệp lạ, tiến trình con tuỳ biến, `families.yaml` |
-| `test_llm_ops.py` | fallback, key pool, judge votes, chu kỳ PEAK |
+| `test_llm_ops.py` | fallback, key pool, judge votes, chu kỳ PEAK; redactor (host/user/IP/email/IPv6/MAC, domain tùy chọn) |
 | `test_llm_cache_trace.py` | cache completion + trace |
 | `test_harness.py` | vòng harness, sửa lời gọi, tool lỗi, trace |
-| `test_agent_and_conventions.py` | một nguồn từ vựng, ghi chú khi cắt, `select_rows` chỉ đọc, lệnh `agent` |
+| `test_agent_and_conventions.py` | một nguồn từ vựng, ghi chú khi cắt, `select_rows` chỉ đọc, `count_events` đếm/nhóm và allowlist, lệnh `agent` |
 | `test_agent_eval.py` | đọc/kiểm task file, chấm điểm, `must_observe`/`must_call`/`must_filter`/`must_not_contain`/`must_not_start_with`/`require_grounding`, tổng kết, đo token mỗi task |
 | `test_pipeline.py`, `test_act.py`, `test_cdb_adapter.py` | pipeline lab |
 

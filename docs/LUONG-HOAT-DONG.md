@@ -85,9 +85,9 @@ flowchart TD
 | # | Bước | Mã |
 |---|---|---|
 | 1 | Lệnh `agent` (một câu hỏi hoặc batch) | `main.py` → `src/hunting/cli.py::main` → `src/hunting/agent_cli.py::main`, `load_batch` |
-| 2 | Mở CDB, dựng LLM (+`--redact`) | `agent_cli.py::main` → `src/hunting/adapters/cdb_adapter.py::CdbAdapter`, `llm.py::build_llm`; `--redact` học host/user từ `identity_values()` trước prompt đầu |
-| 3 | Gắn tool | `agent_cli.py::main` → `src/hunting/tools.py::telemetry_tools` (`describe_data`, `query_events`) |
-| 4 | Đọc dữ liệu chỉ đọc | `cdb_adapter.py::select_rows` (tự dựng SELECT, chặn `;`/`--`/`/*` và `UNION`/`INTERSECT`/`EXCEPT`, kẹp `limit` ≤ 200); kết nối `mode=ro` + `PRAGMA query_only` + `set_authorizer` chỉ cho bảng `events` |
+| 2 | Mở CDB, dựng LLM (+`--redact`) | `agent_cli.py::main` → `src/hunting/adapters/cdb_adapter.py::CdbAdapter`, `llm.py::build_llm`; `--redact` học host/user từ `identity_values()` trước prompt đầu, `--redact-domains` học thêm `domain` |
+| 3 | Gắn tool | `agent_cli.py::main` → `src/hunting/tools.py::telemetry_tools` (`describe_data`, `query_events`, `count_events`) |
+| 4 | Đọc dữ liệu chỉ đọc | `cdb_adapter.py::select_rows`/`count_events` (tự dựng SELECT, chặn `;`/`--`/`/*` và `UNION`/`INTERSECT`/`EXCEPT`, kẹp `limit`; `count_events` chỉ nhóm theo cột cho phép); kết nối `mode=ro` + `PRAGMA query_only` + `set_authorizer` chỉ cho bảng `events` |
 | 5 | Vòng lặp có chặn | `src/hunting/harness/loop.py::Harness.run` |
 | 6 | Ghép prompt (kèm "bước n/N") | `harness/loop.py::Harness._prompt` |
 | 7 | Kiểm một bước JSON | `harness/loop.py::Harness._parse` |
@@ -154,7 +154,7 @@ flowchart TD
 | `src/hunting/intel/` | `http.py` (tải an toàn), `sources.py` (NVD/GitHub), `extract.py` (dấu vết), `gather.py` (thu + digest), `models.py` |
 | `src/hunting/plan/` | `core.py` (lõi), `build.py` (ghép + LLM), `safety.py` (kiểm SPL), `verify.py` (quyết định), `runbook.py`, `conformance.py`, `digest.py`, `render.py` (bind), `files.py` (ghi), `language.py`, `schema.py` (hợp đồng), `catalog.py` (nguồn/placeholder), `conventions.py` (**một nguồn từ vựng**) |
 | `src/hunting/harness/` | `loop.py` (Tool, ToolRegistry, Harness) |
-| `src/hunting/tools.py` | tool đọc CDB: `describe_data`, `query_events` |
+| `src/hunting/tools.py` | tool đọc CDB: `describe_data`, `query_events`, `count_events` |
 | `src/hunting/eval/` | bộ đánh giá hành vi: `load_tasks`, `score`, `run_tasks`, `summarise`, `render_md`; ngoài khớp chuỗi còn kiểm `must_observe`/`must_call`/`must_filter`/`must_not_contain`/`must_not_start_with`/`require_grounding`; runner ở `scripts/eval_agent.py`, task ở `eval/agent-tasks.jsonl` và `eval/injection-tasks.jsonl` |
 | `src/hunting/agent_cli.py` | lệnh `agent`: harness + tool + transcript |
 | `src/hunting/llm.py` | tầng LLM dùng chung + cache + trace + đếm token |
@@ -171,7 +171,7 @@ flowchart TD
 | `results/` | kết quả đã kiểm chứng, đưa vào báo cáo |
 | `artifacts/` | đầu ra chạy (git-ignored): `plans/`, `runs/`, `.cache/intel`, `.cache/llm`, `traces/` |
 | `data/` | SQLite lớn (git-ignored) |
-| `tests/unit/` | 339 test; xem bảng nhóm test trong `HUONG-DAN-SU-DUNG.md` |
+| `tests/unit/` | 344 test; xem bảng nhóm test trong `HUONG-DAN-SU-DUNG.md` |
 | `docs/thesis/` | luận văn (chương md + script dựng docx/pdf) |
 
 ## 8. Muốn sửa X thì vào đâu

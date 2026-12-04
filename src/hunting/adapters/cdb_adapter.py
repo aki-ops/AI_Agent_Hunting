@@ -805,6 +805,33 @@ class CdbAdapter:
     )
     _WHERE_BAD = (";", "--", "/*")
     _WHERE_COMPOUND = re.compile(r"\b(union|intersect|except)\b", re.IGNORECASE)
+    _GROUP_COLUMNS = (
+        "timestamp", "native_type", "event_id", "host", "user", "image",
+        "domain", "ip", "port", "action", "status",
+    )
+
+    def _checked_where(self, where: str) -> str:
+        """Validate an LLM-supplied WHERE body; the statement around it is built here, never passed in whole."""
+        clause = str(where or "1=1").strip() or "1=1"
+        code = _strip_sql_strings(clause)
+        for bad in self._WHERE_BAD:
+            if bad in code:
+                raise ValueError(f"where clause may not contain {bad!r}: {clause[:80]}")
+        if self._WHERE_COMPOUND.search(code):
+            raise ValueError(f"where clause may not use a compound SELECT: {clause[:80]}")
+        return clause
+
+    def _read(self, sql: str, params: tuple[Any, ...] | list[Any] = ()) -> list[dict[str, Any]]:
+        try:
+            if not self.read_only:
+                self._conn.set_authorizer(_select_authorizer)
+            cur = self._conn.execute(sql, params)
+            return [dict(row) for row in cur.fetchall()]
+        except sqlite3.Error as exc:
+            raise ValueError(f"query failed: {exc}") from exc
+        finally:
+            if not self.read_only:
+                self._conn.set_authorizer(None)
 
     def select_rows(self, where: str = "1=1", limit: int = 50) -> list[dict[str, Any]]:
         """Read-only rows for the agent's query tool.
@@ -814,36 +841,45 @@ class CdbAdapter:
         caller fabricate rows that never existed in the telemetry. ``limit`` is clamped, so one call cannot pull
         the table into a prompt.
         """
-        clause = str(where or "1=1").strip() or "1=1"
-        code = _strip_sql_strings(clause)
-        for bad in self._WHERE_BAD:
-            if bad in code:
-                raise ValueError(f"where clause may not contain {bad!r}: {clause[:80]}")
-        if self._WHERE_COMPOUND.search(code):
-            raise ValueError(f"where clause may not use a compound SELECT: {clause[:80]}")
+        clause = self._checked_where(where)
         rows = max(1, min(int(limit or 50), 200))
         sql = (
             f"SELECT {', '.join(self._AGENT_COLUMNS)} FROM events WHERE {clause} "
             "ORDER BY timestamp LIMIT ?"
         )
-        try:
-            if not self.read_only:
-                self._conn.set_authorizer(_select_authorizer)
-            cur = self._conn.execute(sql, (rows,))
-            return [dict(row) for row in cur.fetchall()]
-        except sqlite3.Error as exc:
-            raise ValueError(f"query failed: {exc}") from exc
-        finally:
-            if not self.read_only:
-                self._conn.set_authorizer(None)
+        return self._read(sql, (rows,))
 
-    def identity_values(self) -> dict[str, list[str]]:
+    def count_events(self, where: str = "1=1", group_by: str = "", limit: int = 20) -> dict[str, Any]:
+        """Count matching rows, optionally grouped by one low-cardinality column.
+
+        Counting in SQL is exact and keeps the prompt small; asking the model to page through rows and add them up
+        both burns tokens and invites arithmetic mistakes.
+        """
+        clause = self._checked_where(where)
+        column = str(group_by or "").strip()
+        if column and column not in self._GROUP_COLUMNS:
+            raise ValueError(f"group_by must be one of: {', '.join(self._GROUP_COLUMNS)}")
+        rows = max(1, min(int(limit or 20), 50))
+        if not column:
+            sql = f"SELECT COUNT(*) AS rows FROM events WHERE {clause}"
+            return {"where": clause, "group_by": None, "rows": int(self._read(sql)[0]["rows"])}
+        sql = (
+            f'SELECT "{column}" AS value, COUNT(*) AS rows FROM events WHERE {clause} '
+            "GROUP BY 1 ORDER BY 2 DESC, 1 ASC LIMIT ?"
+        )
+        found = self._read(sql, (rows + 1,))
+        groups = [{"value": row["value"], "rows": int(row["rows"])} for row in found[:rows]]
+        return {"where": clause, "group_by": column, "groups": groups, "truncated": len(found) > rows}
+
+    def identity_values(self, *, include_domains: bool = False) -> dict[str, list[str]]:
         """Distinct host/user values, used to mask identifiers that appear before the first row is read.
 
-        Only the two low-cardinality identity columns are returned; IPs are masked by ``Redactor`` directly.
+        Only the low-cardinality identity columns are returned; IPs, emails and MACs are masked by ``Redactor``
+        directly. ``include_domains`` is opt-in because a domain is often the subject of the hunt.
         """
+        fields = ("host", "user", "domain") if include_domains else ("host", "user")
         values: dict[str, list[str]] = {}
-        for field in ("host", "user"):
+        for field in fields:
             try:
                 cur = self._conn.execute(
                     f"SELECT DISTINCT {field} FROM events WHERE {field} IS NOT NULL AND {field} <> ''"

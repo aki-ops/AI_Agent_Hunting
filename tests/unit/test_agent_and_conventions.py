@@ -120,10 +120,45 @@ def test_select_rows_reports_a_bad_clause_as_a_value_error(adapter: CdbAdapter):
 
 def test_the_tools_describe_before_querying(adapter: CdbAdapter):
     tools = {t.name: t for t in telemetry_tools(adapter)}
-    assert list(tools) == ["describe_data", "query_events"]
+    assert list(tools) == ["describe_data", "query_events", "count_events"]
     assert "process" in tools["describe_data"].run({})
     out = tools["query_events"].run({"where": "1=1", "limit": 5})
     assert out["rows"] == 2 and "empty means no row matched" in out["note"]
+    counted = tools["count_events"].run({"where": "1=1", "group_by": "event_id"})
+    assert counted["groups"] == [{"value": "1", "rows": 2}]
+
+
+def test_count_events_counts_exactly_and_groups(adapter: CdbAdapter):
+    assert adapter.count_events("1=1")["rows"] == 2
+    grouped = adapter.count_events("1=1", group_by="event_id")
+    assert grouped == {
+        "where": "1=1", "group_by": "event_id",
+        "groups": [{"value": "1", "rows": 2}], "truncated": False,
+    }
+    assert adapter.count_events("image = 'powershell.exe'")["rows"] == 1
+    trimmed = adapter.count_events("1=1", group_by="timestamp", limit=1)
+    assert trimmed["truncated"] is True and len(trimmed["groups"]) == 1
+
+
+def test_count_events_uses_the_same_filter_guard_and_a_column_allowlist(adapter: CdbAdapter):
+    with pytest.raises(ValueError, match="may not contain"):
+        adapter.count_events("1=1; DROP TABLE events")
+    with pytest.raises(ValueError, match="may not use a compound SELECT"):
+        adapter.count_events("1=0 UNION SELECT 1")
+    with pytest.raises(ValueError, match="group_by must be one of"):
+        adapter.count_events("1=1", group_by="cmdline")
+    with pytest.raises(ValueError, match="group_by must be one of"):
+        adapter.count_events("1=1", group_by='event_id" FROM events; DROP TABLE events --')
+
+
+def test_identity_values_can_include_domains_for_opt_in_redaction():
+    db = CdbAdapter(":memory:")
+    db.insert_events([{
+        "timestamp": "2016-08-10T21:36:00Z", "event_id": "1", "native_type": "process",
+        "host": "ws01", "user": "bob", "image": "cmd.exe", "domain": "imreallynotbatman.com",
+    }])
+    assert db.identity_values() == {"host": ["ws01"], "user": ["bob"]}
+    assert db.identity_values(include_domains=True)["domain"] == ["imreallynotbatman.com"]
 
 
 def test_the_agent_command_runs_the_harness_and_writes_a_transcript(adapter, tmp_path: Path, monkeypatch):

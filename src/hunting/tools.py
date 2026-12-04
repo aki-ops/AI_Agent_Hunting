@@ -14,15 +14,17 @@ DEFAULT_TOOL_ROWS = 50
 
 
 class RowSource(Protocol):
-    """What the tools need from an adapter: a description and read-only rows."""
+    """What the tools need from an adapter: a description, read-only rows, and exact counts."""
 
     def describe_data(self) -> str: ...
 
     def select_rows(self, where: str = "1=1", limit: int = 50) -> list[dict[str, Any]]: ...
 
+    def count_events(self, where: str = "1=1", group_by: str = "", limit: int = 20) -> dict[str, Any]: ...
+
 
 def telemetry_tools(source: RowSource) -> list[Tool]:
-    """``describe_data`` first, then ``query_events``; the model is told to describe before it queries."""
+    """``describe_data`` first, then ``query_events`` and ``count_events``; describe before querying."""
 
     def describe(args: dict[str, Any]) -> str:
         return source.describe_data()
@@ -39,12 +41,27 @@ def telemetry_tools(source: RowSource) -> list[Tool]:
             "note": "empty means no row matched this filter; it does not mean the source has no data",
         }
 
+    def count(args: dict[str, Any]) -> dict[str, Any]:
+        try:
+            return source.count_events(
+                str(args.get("where") or "1=1"),
+                str(args.get("group_by") or ""),
+                int(args.get("limit") or 20),
+            )
+        except ValueError as exc:
+            raise ToolError("bad_filter", str(exc)) from exc
+
     def check_result(value: Any) -> str | None:
         """What a usable answer looks like: the two keys the model is told to read."""
         if not isinstance(value, dict) or "events" not in value or "rows" not in value:
             return "result must be an object with rows and events"
         if not isinstance(value["events"], list):
             return "events must be a list"
+        return None
+
+    def check_count(value: Any) -> str | None:
+        if not isinstance(value, dict) or ("rows" not in value and "groups" not in value):
+            return "result must be an object with rows or groups"
         return None
 
     return [
@@ -69,6 +86,24 @@ def telemetry_tools(source: RowSource) -> list[Tool]:
             required=("where",),  # limit is optional: the tool already defaults and clamps it
             run=query,
             check=check_result,
+            read_only=True,
+            cancel=getattr(source, "interrupt", None),
+        ),
+        Tool(
+            name="count_events",
+            description=(
+                "Count matching rows exactly, in SQL, without returning them. Omit group_by for a single total; "
+                "set it to one low-cardinality column (event_id, native_type, host, user, image, domain, ip, port, "
+                "action, status) to get the top values and their counts. Prefer this over paging through rows to count."
+            ),
+            parameters={
+                "where": "same SQL boolean filter as query_events [default: 1=1]",
+                "group_by": "one column to group by; leave empty for one total",
+                "limit": "groups to return, 1..50 [default: 20]",
+            },
+            required=(),  # both filters are optional; the adapter supplies safe defaults
+            run=count,
+            check=check_count,
             read_only=True,
             cancel=getattr(source, "interrupt", None),
         ),

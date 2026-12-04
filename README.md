@@ -96,7 +96,7 @@ PoC/CVE công khai ─► gather ─┬─► CORE (mã, tất định) ──�
 
 **Kiểm tra quy trình trên nhiều PoC.** `python main.py check --plan plan.json --fuzz 300` kiểm 20 quy tắc (14 cho kế hoạch, 6 cho `verify` bằng 300 bộ kết quả ngẫu nhiên); 4 PoC đều đạt 20/20 sau khi sửa các lỗi tìm được. Định nghĩa "quy trình đạt chuẩn", cách từ PoC ra kế hoạch (có tách chuỗi tấn công không), cách lấy chỉ mục Splunk và số token mỗi lượt (khoảng 14–17 nghìn khi bỏ PEAK, khoảng 104 nghìn khi có PEAK, 0 cho `bind`/`verify`/`check`): [`docs/BAO-CAO-TONG-HOP.md`](docs/BAO-CAO-TONG-HOP.md).
 
-Kiểm thử: 339 test pass. Kế hoạch bằng `--offline` (không LLM) chạy được toàn bộ; xem [`docs/HUONG-DAN-SU-DUNG.md`](docs/HUONG-DAN-SU-DUNG.md).
+Kiểm thử: 344 test pass. Kế hoạch bằng `--offline` (không LLM) chạy được toàn bộ; xem [`docs/HUONG-DAN-SU-DUNG.md`](docs/HUONG-DAN-SU-DUNG.md).
 
 ## Cài đặt (Python ≥ 3.12)
 
@@ -126,7 +126,7 @@ python main.py --poc pocs/poc-joomla-rce.json --window 2016-08-10T21:36:00Z/2016
 # Chỉ phần tất định (không PEAK, không LLM)
 python main.py --poc-dir pocs --offline
 
-# Dữ liệu nhạy cảm + LLM từ xa: che host/user/IP trong mọi thứ gửi cho judge/advisor
+# Dữ liệu nhạy cảm + LLM từ xa: che host/user/IP/email/MAC trong mọi thứ gửi cho judge/advisor
 python main.py --poc-dir pocs --redact
 ```
 
@@ -135,7 +135,7 @@ Vận hành LLM (đều tuỳ chọn):
 | Cờ / biến | Tác dụng |
 |---|---|
 | `--judge-votes N` (mặc định 3) | judge gọi N lần, lấy đa số; độ tin cậy = thấp nhất trong nhóm đa số; không đa số thì không có judgment |
-| `--redact` | che host/user/IP (và mọi IPv4) trước khi gửi, khôi phục trong báo cáo; xem giới hạn ở `src/hunting/redact.py` |
+| `--redact` | che host/user/IP (và mọi IPv4/IPv6, email, MAC) trước khi gửi, khôi phục trong báo cáo; xem giới hạn ở `src/hunting/redact.py` |
 | `--token-budget N` | tối đa N token mỗi PoC (mọi agent kể cả trong PEAK); chạm trần thì các lời gọi sau bị từ chối, không retry |
 | `--cache-dir DIR` / `--no-cache` / `--refresh-prepare` | cache kết quả PEAK Prepare theo (PoC, mô tả dữ liệu, model, phiên bản PEAK): chạy lại cùng PoC là tức thì và cho đúng cùng ABLE/kế hoạch |
 | `LLM_MODEL_FALLBACKS`, `LLM_TEMPERATURE`, `LLM_MIN_INTERVAL` | model dự phòng, temperature cho judge/advisor (mặc định 0), giãn cách giữa các lời gọi |
@@ -149,6 +149,7 @@ M-LTH — harness đã nối với tool chỉ đọc trên CDB (dùng như lện
 ```bash
 python main.py agent --task "was host X attacked on 2016-08-10?" --redact --max-steps 6 --token-budget 20000
 # -> artifacts/agent/<thời gian>/transcript.md + result.json, trace ở artifacts/traces/agent.jsonl
+# --redact-domains: che thêm tên miền (chỉ dùng khi tên miền là dữ liệu nhạy cảm)
 
 python main.py agent --tasks-file eval/batch-demo.jsonl   # chạy hàng loạt, sinh summary.md + mỗi task một thư mục
 
@@ -203,7 +204,7 @@ ruff check .
 | `src/hunting/intel/`, `src/hunting/plan/`, `plan_cli.py` | hướng Prepare-only: tình báo công khai → `HuntPlan` → `verify` (xem `docs/LUONG-HOAT-DONG.md`) |
 | `configs/families.yaml` | họ sản phẩm → tiến trình cha, để một site tự sửa/tự thêm mà không đọc mã (tuỳ chọn; thiếu tệp vẫn chạy) |
 | `src/hunting/harness/` | **harness nền**: vòng lặp có chặn `LLM → JSON một bước → tool → quan sát → tiếp`, sửa lời gọi hỏng, chặn gọi trùng, transcript + trace. Không chứa tool nghiệp vụ nào — người dùng tự truyền `Tool` vào |
-| `src/hunting/agent_cli.py`, `src/hunting/tools.py` | lệnh `main.py agent`: harness + hai tool chỉ đọc trên CDB (`describe_data`, `query_events`) |
+| `src/hunting/agent_cli.py`, `src/hunting/tools.py` | lệnh `main.py agent`: harness + ba tool chỉ đọc trên CDB (`describe_data`, `query_events`, `count_events`) |
 | `src/hunting/plan/conventions.py` | một nguồn từ vựng (nguồn dữ liệu, loại dấu vết, mức ý nghĩa, câu hỏi cổng người), suy ra từ `schema.py` |
 | `src/hunting/eval/`, `eval/agent-tasks.jsonl`, `eval/injection-tasks.jsonl`, `scripts/eval_agent.py` | bộ đánh giá hành vi của agent (11 task + bộ injection, có đối chứng âm) |
 | (lịch sử git) | engine v6 (ClaimGraph) và tài liệu cũ nằm trong lịch sử git: `git checkout v6-engine-final` (commit `9d49fe1`, có trong lịch sử nhánh `huy`) |

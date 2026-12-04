@@ -43,7 +43,9 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--max-tools-per-step", type=int, default=4, help="tool calls allowed in one step [default: 4]")
     p.add_argument("--env", default=".env", help="env file with LLM_ENDPOINT, LLM_API_KEY, LLM_MODEL")
     p.add_argument("--model", help="override LLM_MODEL from the env file")
-    p.add_argument("--redact", action="store_true", help="mask host/user/IP before they leave for the model")
+    p.add_argument("--redact", action="store_true", help="mask host/user/IP/email/MAC before they leave for the model")
+    p.add_argument("--redact-domains", action="store_true",
+                   help="also mask domain names (implies --redact); use when the domain itself is sensitive")
     p.add_argument("--trace", default="artifacts/traces/agent.jsonl", help="trace file for steps and tool calls")
     p.add_argument("--out", help="output directory [default: artifacts/agent/<UTC time>]")
     p.add_argument("--resume", action="store_true",
@@ -58,13 +60,14 @@ def _parser() -> argparse.ArgumentParser:
     return p
 
 
-def _learn_identity_scope(adapter: Any, redactor: Redactor) -> None:
+def _learn_identity_scope(adapter: Any, redactor: Redactor, *, include_domains: bool = False) -> None:
     """Mask host/user names that appear in the task before the first tool row is read."""
     getter = getattr(adapter, "identity_values", None)
     if getter is None:
         return
     try:  # best-effort: masking extra values must never stop a run
-        for field, items in (getter() or {}).items():
+        scope = getter(include_domains=True) if include_domains else getter()
+        for field, items in (scope or {}).items():
             redactor.learn_values(field, items)
     except Exception:
         return
@@ -223,18 +226,20 @@ def main(argv: list[str] | None = None) -> int:
         adapter: Any = CdbAdapter(str(db), read_only=True)
     except TypeError:  # tests may monkeypatch CdbAdapter with a 1-arg factory
         adapter = CdbAdapter(str(db))
-    redactor = Redactor() if args.redact else None
+    redactor = Redactor(mask_domains=args.redact_domains) if (args.redact or args.redact_domains) else None
     if redactor is not None:
         adapter = RedactingAdapter(adapter, redactor)
-        _learn_identity_scope(adapter, redactor)
+        _learn_identity_scope(adapter, redactor, include_domains=args.redact_domains)
     try:
         llm = build_llm(args.env, work_dir=out / ".peak", model=args.model, redactor=redactor)
     except LlmUnavailable as exc:
         print(f"[-] {exc}", file=sys.stderr)
         return 3
     if redactor is not None and not getattr(getattr(llm, "settings", None), "is_local", False):
-        print("[!] --redact masks host/user/IP values learned from tool rows; command lines and free text "
-              "are still sent. Use a local model or --offline for data that must not leave.", file=sys.stderr)
+        domains = "domains, " if args.redact_domains else ""
+        print(f"[!] --redact masks host/user/IP/email/MAC {domains}learned from tool rows; arbitrary command-line "
+              "text and file paths are still sent. Use a local model or --offline for data that must not leave.",
+              file=sys.stderr)
 
     review = _review(args)
     tools = telemetry_tools(adapter)

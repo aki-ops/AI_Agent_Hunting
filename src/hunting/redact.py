@@ -9,11 +9,16 @@ only sees placeholders.
 What it covers, and what it does not:
 
 * It learns the values to mask from the rows the adapter returns (``host``, ``user``, ``ip``) and
-  from the PoC's own scope, and masks any IPv4 address it sees even if it was never learned.
+  from the PoC's own scope, and masks any IPv4/IPv6 address, email address and MAC address it sees
+  even if it was never learned.
+* ``mask_domains=True`` additionally learns the ``domain`` column (and any domain passed to
+  ``learn_values``) and masks it as a stable token. This is opt-in: domain names are often the
+  investigative subject, and replacing them removes a useful signal from the prompt.
 * It matches whole tokens, case-insensitively, longest value first.
-* It does NOT mask free text such as command lines, URLs or domains, nor the analyst-written PoC text
-  and the aggregate data description sent to PEAK Prepare. Those can still carry sensitive strings.
-  For data that must not leave the organisation use ``--offline`` or a local model.
+* It still does NOT mask arbitrary free text such as a command line that carries a secret, a file
+  path with an unlearned name, or the analyst-written PoC text and the aggregate data description
+  sent to PEAK Prepare. For data that must not leave the organisation use ``--offline`` or a local
+  model.
 """
 from __future__ import annotations
 
@@ -23,13 +28,28 @@ from typing import Any, Iterable
 
 # a trailing "." is sentence punctuation, only "." followed by a digit continues the number
 _IPV4 = re.compile(r"(?<!\d)(?<!\d\.)(?:\d{1,3}\.){3}\d{1,3}(?!\d)(?!\.\d)")
-_TOKEN = re.compile(r"<?\b(HOST|USER|IP)_(\d+)\b>?")
-_FIELD_KIND = {"host": "HOST", "user": "USER", "ip": "IP"}
+_IPV6 = re.compile(r"(?<![:.\w])(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}(?![:.\w])")
+_EMAIL = re.compile(r"(?<![\w.+-])[\w.+-]+@(?:[\w-]+\.)+[A-Za-z]{2,}(?![\w-])")
+_MAC = re.compile(r"(?<![0-9A-Fa-f:])(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}(?![0-9A-Fa-f:])")
+_TOKEN = re.compile(r"<?\b(HOST|USER|IP|EMAIL|DOMAIN|MAC)_(\d+)\b>?")
+_FIELD_KIND = {"host": "HOST", "user": "USER", "ip": "IP", "domain": "DOMAIN"}
 _SKIP = {"", "-", "n/a", "none", "null", "unknown", "system", "local service", "network service", "localhost"}
 
 
+def _valid_ipv6(text: str) -> bool:
+    """Keep clock times such as ``21:36:00`` (two colons) from being mistaken for IPv6."""
+    if text.count("::") > 1:
+        return False
+    if "::" in text:
+        head, _, tail = text.partition("::")
+        groups = [part for part in (*head.split(":"), *tail.split(":")) if part]
+        return 1 <= len(groups) <= 7
+    return text.count(":") == 7
+
+
 class Redactor:
-    def __init__(self) -> None:
+    def __init__(self, *, mask_domains: bool = False) -> None:
+        self.mask_domains = mask_domains
         self._token_for: dict[str, str] = {}  # lower-cased real value -> token
         self._real_for: dict[str, str] = {}  # token -> first-seen real value
         self._counter: dict[str, int] = {}
@@ -62,6 +82,8 @@ class Redactor:
     def learn_rows(self, rows: Iterable[dict[str, Any]] | None) -> None:
         for row in rows or []:
             for field in _FIELD_KIND:
+                if field == "domain" and not self.mask_domains:
+                    continue
                 self.learn_values(field, [row.get(field)])
 
     # -- masking -----------------------------------------------------------------------
@@ -77,6 +99,14 @@ class Redactor:
         if not text:
             return text or ""
         out = text
+        # Whole-value forms first: an email or IPv6 address can contain a learned user/host fragment.
+        for match in _EMAIL.findall(out):
+            self._register("EMAIL", match)
+        for match in _IPV6.findall(out):
+            if _valid_ipv6(match):
+                self._register("IP", match)
+        for match in _MAC.findall(out):
+            self._register("MAC", match)
         for match in _IPV4.findall(out):
             if all(0 <= int(part) <= 255 for part in match.split(".")):
                 self._register("IP", match)
