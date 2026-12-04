@@ -53,13 +53,14 @@ def telemetry_tools(source: RowSource) -> list[Tool]:
             description="List telemetry types, event ids, row counts and the time span available locally.",
             parameters={},
             run=describe,
+            cancel=getattr(source, "interrupt", None),
         ),
         Tool(
             name="query_events",
             description=(
                 "Read-only rows from the local events table. Use SQL WHERE syntax over the columns describe_data shows "
                 "(e.g. image=\"powershell.exe\", domain LIKE '%example%', timestamp >= '2016-08-10'). "
-                "One statement only; no semicolons."
+                "One predicate only: no semicolons and no UNION/INTERSECT/EXCEPT."
             ),
             parameters={
                 "where": "SQL boolean filter over the event columns; use 1=1 only if you really need a sample",
@@ -69,5 +70,6 @@ def telemetry_tools(source: RowSource) -> list[Tool]:
             run=query,
             check=check_result,
             read_only=True,
+            cancel=getattr(source, "interrupt", None),
         ),
     ]

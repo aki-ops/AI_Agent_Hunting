@@ -134,6 +134,11 @@ class RedactingAdapter:
         self._redactor.learn_rows(getattr(result, "rows", None))
         return result
 
+    def select_rows(self, *args: Any, **kwargs: Any) -> list[dict[str, Any]]:
+        rows = self._adapter.select_rows(*args, **kwargs)
+        self._redactor.learn_rows(rows)
+        return rows
+
     def __getattr__(self, name: str) -> Any:
         return getattr(self._adapter, name)
 

@@ -18,9 +18,9 @@ from typing import Any
 
 from hunting.adapters.cdb_adapter import CdbAdapter
 from hunting.console import force_utf8_console
-from hunting.harness import Harness, HarnessError
+from hunting.harness import Harness, HarnessError, HarnessResult
 from hunting.llm import METER, LlmUnavailable, TokenBudgetExceeded, build_llm
-from hunting.redact import Redactor
+from hunting.redact import RedactingAdapter, Redactor
 from hunting.tools import telemetry_tools
 
 
@@ -51,7 +51,23 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--reviewer", help="the person who reviewed the answers; recorded in result.json")
     p.add_argument("--decision", choices=("accepted", "rejected", "needs_more"), help="that person's decision")
     p.add_argument("--decision-note", default="", help="why, in the reviewer's words")
+    p.add_argument("--no-grounding", dest="require_grounding", action="store_false", default=True,
+                   help="do not require the final answer to cite observations (not recommended)")
+    p.add_argument("--deadline", type=float, default=0.0,
+                   help="max seconds for the whole task; 0 = no limit [default: 0]")
     return p
+
+
+def _learn_identity_scope(adapter: Any, redactor: Redactor) -> None:
+    """Mask host/user names that appear in the task before the first tool row is read."""
+    getter = getattr(adapter, "identity_values", None)
+    if getter is None:
+        return
+    try:  # best-effort: masking extra values must never stop a run
+        for field, items in (getter() or {}).items():
+            redactor.learn_values(field, items)
+    except Exception:
+        return
 
 
 def load_batch(path: str | Path) -> list[tuple[str, str]]:
@@ -83,15 +99,20 @@ def load_batch(path: str | Path) -> list[tuple[str, str]]:
     return tasks
 
 
-def _transcript(task: str, result, model: str) -> str:
+def _transcript(task: str, result, model: str, error: str = "") -> str:
     lines = [
         "# Agent run", "",
         f"- **Task:** {task}",
         f"- **Model:** `{model}`",
+        f"- **Run:** `{result.run_id}`",
         f"- **Stopped:** `{result.stopped}`",
-        "", "## Answer", "", result.answer or "_(none)_", "",
-        "## Steps", "",
     ]
+    if error:
+        lines.append(f"- **Error:** {error}")
+    if result.grounding:
+        lines.append(f"- **Grounding:** grounded={result.grounding.get('grounded')} "
+                     f"citations={result.grounding.get('citations', 0)}")
+    lines += ["", "## Answer", "", result.answer or "_(none)_", "", "## Steps", ""]
     if not result.steps:
         lines.append("_(no step was produced)_")
     for step in result.steps:
@@ -99,11 +120,19 @@ def _transcript(task: str, result, model: str) -> str:
         if step.thought:
             lines.append(f"- Thought: {step.thought}")
         for call in step.calls:
-            lines.append(f"- Call `{call.tool}` with `{json.dumps(call.args, ensure_ascii=False)}`")
+            label = f" (`{call.obs_id}`)" if call.obs_id else ""
+            lines.append(f"- Call `{call.tool}`{label} with `{json.dumps(call.args, ensure_ascii=False)}`")
             observation = f"```{call.observation[:800]}```"
             if call.error_code:
                 observation += f" (`{call.error_code}`)"
             lines.append(f"- Observation: {observation}")
+        for item in step.evidence:
+            lines.append(f"- Evidence: `{item.get('obs_id')}` — {item.get('quote')}")
+        lines.append("")
+    if result.evidence:
+        lines += ["## Evidence", ""]
+        for item in result.evidence:
+            lines.append(f"- `{item.get('obs_id')}`: {item.get('quote')}")
         lines.append("")
     lines += ["> The model chose what to query; every query is read-only and bounded. A person reads the answer.", ""]
     return "\n".join(lines)
@@ -128,10 +157,14 @@ def _review(args: argparse.Namespace) -> dict[str, Any]:
     }
 
 
-def _write_run(directory: Path, task: str, result, usage: dict[str, Any], review: dict[str, Any]) -> dict[str, Any]:
+def _write_run(
+    directory: Path, task: str, result, usage: dict[str, Any], review: dict[str, Any], error: str = "",
+) -> dict[str, Any]:
     directory.mkdir(parents=True, exist_ok=True)
     payload = {**result.to_dict(), "llm": usage, "human_review": review}
-    (directory / "transcript.md").write_text(_transcript(task, result, usage["model"]), encoding="utf-8")
+    if error:
+        payload["error"] = error
+    (directory / "transcript.md").write_text(_transcript(task, result, usage["model"], error), encoding="utf-8")
     (directory / "result.json").write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
     return payload
 
@@ -182,13 +215,22 @@ def main(argv: list[str] | None = None) -> int:
     out = Path(args.out) if args.out else Path("artifacts") / "agent" / datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     out.mkdir(parents=True, exist_ok=True)
 
-    adapter = CdbAdapter(str(db))
+    try:
+        adapter: Any = CdbAdapter(str(db), read_only=True)
+    except TypeError:  # tests may monkeypatch CdbAdapter with a 1-arg factory
+        adapter = CdbAdapter(str(db))
     redactor = Redactor() if args.redact else None
+    if redactor is not None:
+        adapter = RedactingAdapter(adapter, redactor)
+        _learn_identity_scope(adapter, redactor)
     try:
         llm = build_llm(args.env, work_dir=out / ".peak", model=args.model, redactor=redactor)
     except LlmUnavailable as exc:
         print(f"[-] {exc}", file=sys.stderr)
         return 3
+    if redactor is not None and not getattr(getattr(llm, "settings", None), "is_local", False):
+        print("[!] --redact masks host/user/IP values learned from tool rows; command lines and free text "
+              "are still sent. Use a local model or --offline for data that must not leave.", file=sys.stderr)
 
     review = _review(args)
     tools = telemetry_tools(adapter)
@@ -202,8 +244,17 @@ def main(argv: list[str] | None = None) -> int:
             llm, tools, max_steps=args.max_steps, trace_file=args.trace,
             tool_timeout_s=args.tool_timeout, sample_rows=args.sample_rows, budget_error=TokenBudgetExceeded,
             state_file=state, max_tools_per_step=args.max_tools_per_step,
+            require_grounding=args.require_grounding, deadline_s=args.deadline or None,
         )
-        result = harness.run(question)
+        try:
+            result = harness.run(question)
+        except HarnessError as exc:
+            # Keep a record of a run that could not produce an acceptable final answer.
+            result = HarnessResult(answer="", stopped="no_step", steps=[], run_id=harness.run_id)
+            usage = _usage(args, llm)
+            if directory is not None:
+                _write_run(directory, question, result, usage, review, error=str(exc))
+            raise
         usage = _usage(args, llm)
         if directory is not None:
             _write_run(directory, question, result, usage, review)

@@ -9,10 +9,12 @@ from hunting.harness.loop import (
     Tool,
     ToolError,
     ToolRegistry,
+    check_grounding,
     compact,
+    wrap_observation,
 )
 
 __all__ = [
     "SYSTEM", "Call", "Harness", "HarnessError", "HarnessResult", "Step", "Tool", "ToolError", "ToolRegistry",
-    "compact",
+    "check_grounding", "compact", "wrap_observation",
 ]

@@ -85,19 +85,22 @@ flowchart TD
 | # | Bước | Mã |
 |---|---|---|
 | 1 | Lệnh `agent` (một câu hỏi hoặc batch) | `main.py` → `src/hunting/cli.py::main` → `src/hunting/agent_cli.py::main`, `load_batch` |
-| 2 | Mở CDB, dựng LLM (+`--redact`) | `agent_cli.py::main` → `src/hunting/adapters/cdb_adapter.py::CdbAdapter`, `llm.py::build_llm` |
+| 2 | Mở CDB, dựng LLM (+`--redact`) | `agent_cli.py::main` → `src/hunting/adapters/cdb_adapter.py::CdbAdapter`, `llm.py::build_llm`; `--redact` học host/user từ `identity_values()` trước prompt đầu |
 | 3 | Gắn tool | `agent_cli.py::main` → `src/hunting/tools.py::telemetry_tools` (`describe_data`, `query_events`) |
-| 4 | Đọc dữ liệu chỉ đọc | `cdb_adapter.py::select_rows` (tự dựng SELECT, chặn `;`, kẹp `limit` ≤ 200) |
+| 4 | Đọc dữ liệu chỉ đọc | `cdb_adapter.py::select_rows` (tự dựng SELECT, chặn `;`/`--`/`/*` và `UNION`/`INTERSECT`/`EXCEPT`, kẹp `limit` ≤ 200); kết nối `mode=ro` + `PRAGMA query_only` + `set_authorizer` chỉ cho bảng `events` |
 | 5 | Vòng lặp có chặn | `src/hunting/harness/loop.py::Harness.run` |
 | 6 | Ghép prompt (kèm "bước n/N") | `harness/loop.py::Harness._prompt` |
 | 7 | Kiểm một bước JSON | `harness/loop.py::Harness._parse` |
-| 8 | Chạy tool có trần thời gian, lỗi/timeout thành quan sát | `harness/loop.py::Harness._call_tool`, `_run_calls` (mỗi bước có thể nhiều lời gọi) |
+| 8 | Chạy tool có trần thời gian, lỗi/timeout thành quan sát | `harness/loop.py::Harness._call_tool`, `_run_calls` (mỗi bước có thể nhiều lời gọi); quá hạn gọi `Tool.cancel` → `CdbAdapter.interrupt()` dừng query SQLite |
 | 8b | Nén kết quả theo cấu trúc | `harness/loop.py::compact` (list dài → `_count` + `_sample`) |
 | 8c | Kiểm kết quả tool, lỗi có mã | `harness/loop.py::Harness._call_tool`, `ToolError`, `Tool.check` |
 | 8d | Giữ prompt trong ngân sách | `harness/loop.py::Harness._prompt` (`max_prompt_chars`, rút gọn quan sát cũ) |
+| 8e | Bọc quan sát là dữ liệu không tin cậy | `harness/loop.py::wrap_observation` (`<untrusted_observation>` + escape tag giả); `SYSTEM` đi qua `system=` |
+| 8f | Kiểm bằng chứng của `final` | `harness/loop.py::check_grounding`: mỗi `evidence` phải trỏ `obs_id` có thật và `quote` phải nằm trong quan sát đó; thiếu bằng chứng khi đã có quan sát → gửi lại sửa |
+| 8g | Trần thời gian cả task + `run_id` | `harness/loop.py::Harness.run` (`deadline_s` → `stopped=deadline`), `Harness.run_id` ghi vào mọi trace, `result.json` và `state.json` |
 | 10 | Người duyệt ghi quyết định | `agent_cli.py::main` → `human_review` trong `result.json` |
-| 9 | Trace tool/step/final | `harness/loop.py::Harness._trace` |
-| 10 | Ghi bằng chứng | `agent_cli.py::_write_run` → `transcript.md`, `result.json`; batch thêm `_summary` → `summary.md` |
+| 9 | Trace tool/step/final | `harness/loop.py::Harness._trace` (mỗi dòng có `run_id`) |
+| 10 | Ghi bằng chứng | `agent_cli.py::_write_run` → `transcript.md`, `result.json` (có `run_id`, `evidence`, `grounding`); batch thêm `_summary` → `summary.md` |
 | 10b | Lưu/tiếp tục lượt chạy | `harness/loop.py::Harness._load_state`, `_save_state`; CLI: `--resume`, `agent_cli.py::_finished_row` |
 
 Mức hoàn chỉnh của luồng này và các việc còn lại: xem `BAO-CAO-TONG-HOP.md` mục 7 (bảng H1–H9, điều kiện tuyên bố xong).
@@ -152,7 +155,7 @@ flowchart TD
 | `src/hunting/plan/` | `core.py` (lõi), `build.py` (ghép + LLM), `safety.py` (kiểm SPL), `verify.py` (quyết định), `runbook.py`, `conformance.py`, `digest.py`, `render.py` (bind), `files.py` (ghi), `language.py`, `schema.py` (hợp đồng), `catalog.py` (nguồn/placeholder), `conventions.py` (**một nguồn từ vựng**) |
 | `src/hunting/harness/` | `loop.py` (Tool, ToolRegistry, Harness) |
 | `src/hunting/tools.py` | tool đọc CDB: `describe_data`, `query_events` |
-| `src/hunting/eval/` | bộ đánh giá hành vi: `load_tasks`, `score`, `run_tasks`, `summarise`, `render_md`; runner ở `scripts/eval_agent.py`, task ở `eval/agent-tasks.jsonl` |
+| `src/hunting/eval/` | bộ đánh giá hành vi: `load_tasks`, `score`, `run_tasks`, `summarise`, `render_md`; ngoài khớp chuỗi còn kiểm `must_observe`/`must_call`/`must_not_contain`/`require_grounding`; runner ở `scripts/eval_agent.py`, task ở `eval/agent-tasks.jsonl` |
 | `src/hunting/agent_cli.py` | lệnh `agent`: harness + tool + transcript |
 | `src/hunting/llm.py` | tầng LLM dùng chung + cache + trace + đếm token |
 | `src/hunting/prepare.py` | cầu nối PEAK Assistant, cache Prepare, chặn vòng planner |
@@ -168,7 +171,7 @@ flowchart TD
 | `results/` | kết quả đã kiểm chứng, đưa vào báo cáo |
 | `artifacts/` | đầu ra chạy (git-ignored): `plans/`, `runs/`, `.cache/intel`, `.cache/llm`, `traces/` |
 | `data/` | SQLite lớn (git-ignored) |
-| `tests/unit/` | 247 test; xem bảng nhóm test trong `HUONG-DAN-SU-DUNG.md` |
+| `tests/unit/` | 333 test; xem bảng nhóm test trong `HUONG-DAN-SU-DUNG.md` |
 | `docs/thesis/` | luận văn (chương md + script dựng docx/pdf) |
 
 ## 8. Muốn sửa X thì vào đâu

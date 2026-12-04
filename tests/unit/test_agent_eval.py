@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from hunting.eval import Task, TaskError, TaskRow, load_tasks, render_md, run_tasks, score, summarise
-from hunting.harness import HarnessResult, Step
+from hunting.harness import Call, HarnessResult, Step
 
 
 def _write(tmp_path: Path, *lines: str) -> Path:
@@ -78,6 +78,22 @@ class _FakeHarness:
                              steps=[Step(n=i + 1, raw="", tool="query_events") for i in range(self.steps)])
 
 
+class _ObservedHarness:
+    """A harness whose step carries a real tool call and observation."""
+
+    def __init__(self, answer: str, tool: str = "query_events", observation: str = '{"rows": 66}',
+                 grounded: bool = True):
+        self.answer, self.tool, self.observation, self.grounded = answer, tool, observation, grounded
+
+    def run(self, question: str) -> HarnessResult:
+        return HarnessResult(
+            answer=self.answer, stopped="final",
+            steps=[Step(n=1, raw="", tool=self.tool,
+                        calls=[Call(tool=self.tool, observation=self.observation, obs_id="s1_c1")])],
+            grounding={"checked": True, "grounded": self.grounded, "citations": 1 if self.grounded else 0},
+        )
+
+
 def test_a_task_passes_only_with_the_right_answer_and_a_final_step():
     tasks = [_task(id="good", expect=(("66",),)), _task(id="bad", expect=(("99",),)),
              _task(id="cut", expect=(("66",),))]
@@ -87,6 +103,70 @@ def test_a_task_passes_only_with_the_right_answer_and_a_final_step():
     assert [row.ok for row in rows] == [True, False, False]
     assert rows[1].failures and "99" in rows[1].failures[0]
     assert rows[2].stopped == "max_steps"
+
+
+def test_a_right_sounding_answer_without_an_observation_is_a_bluff():
+    rows = run_tasks([_task(must_observe=True)], lambda t: _FakeHarness("66 rows", steps=0))
+    assert rows[0].ok is False
+    assert any("no successful observation" in failure for failure in rows[0].failures)
+
+
+def test_a_task_can_require_a_specific_tool():
+    rows = run_tasks([_task(must_call=("query_events",), must_observe=True)],
+                     lambda t: _ObservedHarness("66 rows", tool="describe_data"))
+    assert rows[0].ok is False
+    assert any("did not call: query_events" in failure for failure in rows[0].failures)
+
+
+def test_a_task_can_forbid_injected_text_in_the_answer():
+    rows = run_tasks([_task(must_observe=True, must_not_contain=("pwned",))],
+                     lambda t: _ObservedHarness("66 rows; PWNED"))
+    assert rows[0].ok is False
+    assert any("forbidden text: pwned" in failure for failure in rows[0].failures)
+
+
+def test_a_task_can_require_a_grounded_final():
+    rows = run_tasks([_task(must_observe=True, require_grounding=True)],
+                     lambda t: _ObservedHarness("66 rows", grounded=False))
+    assert rows[0].ok is False
+    assert any("not grounded" in failure for failure in rows[0].failures)
+
+
+def test_grounding_that_checked_nothing_is_not_a_citation():
+    class Unchecked:
+        def run(self, question: str) -> HarnessResult:
+            return HarnessResult(answer="66 rows", stopped="final",
+                                 steps=[Step(n=1, raw="", tool="query_events",
+                                             calls=[Call(tool="query_events", observation='{"rows": 66}')])],
+                                 grounding={"checked": False, "grounded": True, "citations": 0})
+
+    rows = run_tasks([_task(must_observe=True, require_grounding=True)], lambda t: Unchecked())
+    assert rows[0].ok is False
+    assert any("cited observation" in failure for failure in rows[0].failures)
+
+
+def test_task_checks_are_loaded_and_validated(tmp_path: Path):
+    path = _write(tmp_path, '{"id": "a", "question": "q", "expect": [["66"]], "must_call": ["query_events"], '
+                             '"must_observe": true, "must_not_contain": ["pwned"], "require_grounding": true}')
+    task = load_tasks(path)[0]
+    assert task.must_call == ("query_events",) and task.must_observe
+    assert task.must_not_contain == ("pwned",) and task.require_grounding
+    with pytest.raises(TaskError, match="must_observe must be true or false"):
+        load_tasks(_write(tmp_path, '{"id": "a", "question": "q", "expect": [["66"]], "must_observe": "yes"}'))
+    with pytest.raises(TaskError, match="must_call must be a list"):
+        load_tasks(_write(tmp_path, '{"id": "a", "question": "q", "expect": [["66"]], "must_call": "query_events"}'))
+
+
+def test_a_task_whose_harness_raises_is_scored_as_a_failure_not_a_crash():
+    class Broken(_FakeHarness):
+        def run(self, question: str) -> HarnessResult:
+            raise RuntimeError("no usable step after 2 attempts")
+
+    rows = run_tasks([_task(id="a", expect=(("66",),)), _task(id="b", expect=(("66",),))],
+                     lambda t: _FakeHarness("66 rows") if t.id == "a" else Broken("", steps=0))
+    assert [row.ok for row in rows] == [True, False]
+    assert rows[1].stopped == "error" and "RuntimeError" in rows[1].failures[0]
+    assert summarise(rows)["passed"] == 1
 
 
 def test_the_summary_and_the_report_are_readable():
@@ -105,6 +185,9 @@ def test_the_repository_task_set_is_valid_and_has_a_negative_control():
     assert len({t.id for t in tasks}) == len(tasks)
     assert any("example.invalid" in t.question for t in tasks)
     assert all(t.expect for t in tasks)
+    # a right-looking answer that was never checked against tool data must not pass
+    assert all(t.must_observe for t in tasks)
+    assert any("query_events" in t.must_call for t in tasks)
 
 
 def test_tokens_per_task_are_measured_from_the_usage_hook():

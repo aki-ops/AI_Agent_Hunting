@@ -106,6 +106,10 @@ def test_select_rows_refuses_a_second_statement(adapter: CdbAdapter):
         adapter.select_rows("1=1; DROP TABLE events", 10)
 
 
+def test_identity_values_returns_the_hosts_and_users_used_for_redaction(adapter: CdbAdapter):
+    assert adapter.identity_values() == {"host": ["ws01"], "user": ["bob"]}
+
+
 def test_select_rows_reports_a_bad_clause_as_a_value_error(adapter: CdbAdapter):
     with pytest.raises(ValueError, match="query failed"):
         adapter.select_rows("no_such_column = 1", 10)
@@ -128,7 +132,8 @@ def test_the_agent_command_runs_the_harness_and_writes_a_transcript(adapter, tmp
     replies = [
         '{"thought": "see what is available", "tool": "describe_data", "args": {}}',
         '{"thought": "look for the encoded command", "tool": "query_events", "args": {"where": "image = \'powershell.exe\'", "limit": 10}}',
-        '{"thought": "done", "final": "Yes: one encoded PowerShell run from ws01."}',
+        '{"thought": "done", "final": "Yes: one encoded PowerShell run from ws01.", '
+        '"evidence": [{"obs_id": "s2_c1", "quote": "powershell.exe"}]}',
     ]
 
     class Scripted:
@@ -154,6 +159,7 @@ def test_the_agent_command_runs_the_harness_and_writes_a_transcript(adapter, tmp
     assert "tool `query_events`" in transcript
     payload = json.loads((out / "result.json").read_text(encoding="utf-8"))
     assert payload["stopped"] == "final" and len(payload["steps"]) == 3
+    assert payload["run_id"] and f"`{payload['run_id']}`" in transcript
 
 
 def _scripted(monkeypatch, agent_cli, replies):
@@ -314,6 +320,86 @@ def test_a_malformed_batch_file_is_refused_before_any_run(adapter, tmp_path: Pat
     assert agent_cli.main(["--tasks-file", str(tasks), "--db", str(db), "--out", str(tmp_path / "o")]) == 2
 
 
+def test_select_rows_blocks_writes_and_sqlite_master(adapter: CdbAdapter, tmp_path: Path):
+    with pytest.raises(ValueError, match="query failed"):
+        adapter.select_rows("1=1 AND EXISTS (SELECT 1 FROM sqlite_master)", 10)
+
+    db_file = tmp_path / "ro.sqlite"
+    seed = CdbAdapter(str(db_file))
+    seed.insert_events([
+        {"timestamp": "2016-08-10T21:36:00Z", "native_type": "process", "event_id": "1",
+         "host": "ws01", "user": "bob", "image": "powershell.exe", "cmdline": "powershell -enc AAA"},
+    ])
+    ro = CdbAdapter(str(db_file), read_only=True)
+    assert len(ro.select_rows("1=1", 10)) == 1
+    assert ro.identity_values() == {"host": ["ws01"], "user": ["bob"]}
+    import sqlite3
+    with pytest.raises(sqlite3.DatabaseError):
+        ro._conn.execute("DELETE FROM events")
+    with pytest.raises(sqlite3.DatabaseError):
+        ro._conn.execute("SELECT name FROM sqlite_master")
+
+
+def test_select_rows_refuses_a_compound_select_that_could_fabricate_rows(adapter: CdbAdapter):
+    # Without this check ``WHERE 1=0 UNION SELECT <constants>`` adds rows that are not in the telemetry.
+    with pytest.raises(ValueError, match="compound SELECT"):
+        adapter.select_rows("1=0 UNION SELECT 1,2,3,4,5,6,7,8,9,10,11", 10)
+    with pytest.raises(ValueError, match="compound SELECT"):
+        adapter.select_rows("1=0 union all select 1,2,3,4,5,6,7,8,9,10,11", 10)
+    # A keyword inside a quoted literal is data, not SQL: hunting for the word "union" must still work.
+    adapter.select_rows("cmdline LIKE '%union%'", 10)
+    adapter.select_rows("cmdline LIKE '%;%'", 10)
+
+
+def test_agent_redact_masks_select_rows_before_llm_and_unmasks_answer(adapter, tmp_path: Path, monkeypatch):
+    from hunting import agent_cli
+
+    seen_prompts: list[str] = []
+
+    class FakeLlm:
+        def __init__(self, redactor=None):
+            self.redactor = redactor
+            self.calls = 0
+            self.total_tokens = 0
+            self.prompt_tokens = 0
+            self.completion_tokens = 0
+            self.cache_hits = 0
+            self.settings = type("S", (), {"model": "fake"})()
+
+        def __call__(self, prompt: str, *a, **k) -> str:
+            outbound = self.redactor.mask(prompt) if self.redactor else prompt
+            seen_prompts.append(outbound)
+            self.calls += 1
+            if self.calls == 1:
+                reply = '{"thought": "query", "tool": "query_events", "args": {"where": "1=1", "limit": 5}}'
+            else:
+                # Model only sees masked <HOST_1> / <USER_1>; it cites those tokens back
+                reply = (
+                    '{"thought": "done", "final": "Host <HOST_1> user <USER_1> ran powershell.exe.", '
+                    '"evidence": [{"obs_id": "s1_c1", "quote": "powershell.exe"}]}'
+                )
+            return self.redactor.unmask(reply) if self.redactor else reply
+
+    monkeypatch.setattr(agent_cli, "CdbAdapter", lambda path, **kw: adapter)
+    monkeypatch.setattr(agent_cli, "build_llm", lambda *a, **k: FakeLlm(redactor=k.get("redactor")))
+    db = tmp_path / "x.sqlite"
+    db.write_bytes(b"")
+    out = tmp_path / "run_redact"
+    code = agent_cli.main(["--task", "check host ws01 and user bob", "--db", str(db), "--out", str(out),
+                           "--redact"])
+    assert code == 0
+    # Scope values are learned before the first prompt, so the task itself is masked too
+    assert "ws01" not in seen_prompts[0] and "bob" not in seen_prompts[0]
+    assert "<HOST_" in seen_prompts[0] and "<USER_" in seen_prompts[0]
+    # Second prompt contains the observation from select_rows: real host/user must be masked as well
+    assert "ws01" not in seen_prompts[1] and "bob" not in seen_prompts[1]
+    assert "<HOST_" in seen_prompts[1] and "<USER_" in seen_prompts[1]
+    # Final answer in result.json is unmasked back to real values
+    payload = json.loads((out / "result.json").read_text(encoding="utf-8"))
+    assert "ws01" in payload["answer"] and "bob" in payload["answer"]
+    assert payload["run_id"]
+
+
 def test_the_command_needs_a_task_or_a_file(adapter, tmp_path: Path, monkeypatch):
     from hunting import agent_cli
 
@@ -329,7 +415,8 @@ def test_the_agent_command_resumes_a_run_that_stopped_at_the_step_cap(adapter, t
     monkeypatch.setattr(agent_cli, "CdbAdapter", lambda path: adapter)
     llm = _scripted(monkeypatch, agent_cli,
                     ['{"thought": "look", "tool": "describe_data", "args": {}}',
-                     '{"thought": "done", "final": "finished after resume"}'])
+                     '{"thought": "done", "final": "finished after resume", '
+                     '"evidence": [{"obs_id": "s1_c1", "quote": "process"}]}'])
     db = tmp_path / "x.sqlite"
     db.write_bytes(b"")
     out = tmp_path / "run"

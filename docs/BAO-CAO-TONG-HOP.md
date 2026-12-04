@@ -1,8 +1,8 @@
 # Báo cáo tổng hợp — AI_Agent_Hunting
 
 - **Trạng thái:** báo cáo hợp nhất (thay cho các bản rời trước đây)
-- **Nhánh:** `huy` · **Ngày:** 2026-11-23
-- **Kiểm thử tại thời điểm viết:** `pytest tests -q` → **312 passed**, `ruff check` sạch
+- **Nhánh:** `huy` · **Ngày:** 2026-12-04
+- **Kiểm thử tại thời điểm viết:** `pytest tests -q` → **333 passed**, `ruff check` sạch
 - **Tài liệu liên quan:** [`HUONG-DAN-SU-DUNG.md`](HUONG-DAN-SU-DUNG.md) (cách chạy), [`LUONG-HOAT-DONG.md`](LUONG-HOAT-DONG.md) (luồng + vị trí mã)
 
 ## 0. Quy ước trung thực
@@ -154,7 +154,8 @@ Chi tiết lệnh và transcript: `HUONG-DAN-SU-DUNG.md` mục 7.
 
 Bộ 11 task trên CDB thật (`eval/agent-tasks.jsonl`), mỗi task có nhóm chuỗi phải khớp thay vì một câu trả lời cố định:
 đếm dòng theo `event_id`, phạm vi DNS, host web, pha tấn công của `imreallynotbatman.com`, kiểu URI, và một **đối chứng âm**
-(domain không tồn tại → phải trả lời không có dòng).
+(domain không tồn tại → phải trả lời không có dòng). Ngoài chuỗi, task có thể bắt buộc `must_observe` (phải có observation
+thành công), `must_call` (phải gọi đúng tool), `must_not_contain` (cấm chuỗi do dữ liệu chèn vào) và `require_grounding`.
 
 | | |
 |---|---|
@@ -167,6 +168,12 @@ Bộ 11 task trên CDB thật (`eval/agent-tasks.jsonl`), mỗi task có nhóm c
 
 Kết quả và cách tái chạy: `results/agent-eval-2026-12-01/`. Giới hạn phải nói: 11 task trên một bộ dữ liệu công khai là mẫu nhỏ;
 phép chấm chấp nhận nhiều cách diễn đạt nên nó kiểm **sự kiện**, không kiểm văn phong; đổi model hoặc đổi dữ liệu thì phải chạy lại.
+Bộ chấm hiện cũng không cho trả lời đúng từ mà không qua tool: task dữ liệu phải có observation thật, task cần dẫn chứng phải
+gọi `query_events` và có `grounding`.
+
+> **Số liệu trên là baseline ngày 2026-12-01**, đo trước khi bật grounding mặc định và trước khi mở CDB chỉ đọc.
+> Lần chạy lại ngày 2026-12-04 dừng ngay bước 0 vì endpoint trả `402` (hết credit), nên **chưa có số liệu của code hiện tại**.
+> Đừng dùng bảng 11/11 để so sánh cho tới khi chạy lại được.
 
 ### 4.8. Chi phí và tốc độ
 
@@ -191,7 +198,7 @@ phép chấm chấp nhận nhiều cách diễn đạt nên nó kiểm **sự ki
 - `check` chứng minh kế hoạch đúng *quy trình*, không chứng minh *đúng nội dung phát hiện*.
 - Lõi hẹp: chỉ tìm chuỗi có trong PoC/CVE; không suy luận biến thể.
 - Bộ phát hiện từ ngoại ngữ là heuristic (ví dụ báo nhầm `marshalsec`, `tomcatwar`).
-- **Harness mới ở mức L2** (mục 7.1): chưa có trần token cho riêng lượt `agent`, chưa có timeout mỗi tool, `read_only` mới là nhãn chứ chưa ép, chưa có bộ đánh giá hành vi. Chưa nên so sánh chất lượng M-LTH với M-ATH khi các điểm này còn mở.
+- **Harness đã đạt L5** theo rubric 7.1 (L1–L4 trước đó, L5 từ 2026-12-04), nhưng vẫn còn giới hạn: tool không phải SQLite có thể vẫn chạy nền nếu không có hook `cancel`, `describe_data` quét toàn bảng, grounding mới kiểm `quote`, và bộ đánh giá chỉ có 11 task trên 1 bộ dữ liệu. Chưa nên so sánh chất lượng M-LTH với M-ATH khi các điểm này còn mở.
 
 ## 6. Ba loại săn của PEAK: đang ở đâu
 
@@ -206,7 +213,7 @@ phép chấm chấp nhận nhiều cách diễn đạt nên nó kiểm **sự ki
 
 ## 7. Harness: đã đủ chưa, và còn gì để hoàn chỉnh
 
-### 7.1. Định nghĩa "hoàn chỉnh" theo 4 mức
+### 7.1. Định nghĩa "hoàn chỉnh" theo 5 mức
 
 Định nghĩa phải kiểm được, nếu không thì "hoàn chỉnh" chỉ là cảm giác.
 
@@ -216,6 +223,25 @@ phép chấm chấp nhận nhiều cách diễn đạt nên nó kiểm **sự ki
 | **L2 — được dự án dùng** | có lệnh, có tool thật, có bằng chứng | `main.py agent` sinh transcript + trace, chạy trên CDB thật | **Đạt** (2026-11-23) |
 | **L3 — harness vận hành được** | chịu lỗi, có trần, tái lập, đo được, có người duyệt | xem 7.4 (H1–H6) + ba dòng 10/13/15 ở 7.2 | **Đạt** |
 | **L4 — điều phối** | nhiều task, nhiều tool/bước, chạy hàng loạt | xem 7.4 (H7–H9) | **Đạt** |
+| **L5 — tin cậy trên dữ liệu không tin cậy** | tool chỉ đọc được ép ở tầng DB; quan sát là dữ liệu không tin cậy; kết luận phải trích dẫn quan sát thật; có trần thời gian toàn task và `run_id` | `CdbAdapter(read_only=True)` + authorizer; `wrap_observation`; `check_grounding`; `--deadline`; `Harness.run_id`; test trong `test_harness.py` / `test_agent_and_conventions.py` | **Đạt** (2026-12-04) |
+
+L5 đạt ở mức **cơ chế**, không phải đã kín mọi đường: `--redact` chưa phủ cmdline/domain/free text, grounding mới kiểm `quote` chứ chưa kiểm từng con số, và chưa có task injection trong bộ eval chạy thật.
+
+#### Điểm nhanh (thang 100, nội bộ)
+
+Thang này đo **harness**, không đo năng lực săn tìm mối đe dọa; dùng để so sánh các mốc của chính dự án, không phải benchmark với hệ khác.
+
+| Nhóm | Trọng số | Điểm | Vì sao |
+|---|---:|---:|---|
+| Vòng lặp, hợp đồng bước, tool registry | 20 | 20 | `run`, parse + sửa, chặn trùng, `max_steps`, policy tool |
+| Chịu lỗi + trần thời gian/ngân sách | 15 | 14 | timeout dừng được SQLite; deadline chỉ kiểm giữa các bước |
+| An toàn dữ liệu | 15 | 12 | read-only 3 lớp; redaction mới phủ host/user/IP |
+| Bằng chứng + grounding | 15 | 12 | quote phải có thật; chưa kiểm số trong câu trả lời |
+| Chống prompt injection | 10 | 9 | wrap + `system=` + test; chưa có task eval live |
+| Vận hành: trace, `run_id`, batch, resume | 10 | 10 | đủ |
+| Đánh giá hành vi | 10 | 6 | 11 task/1 bộ dữ liệu, baseline cũ, chưa chạy lại được (`402`) |
+| Tài liệu + tái lập | 5 | 4 | đã đồng bộ; số liệu eval còn là baseline |
+| **Tổng** | **100** | **87** | |
 
 ### 7.2. Ma trận năng lực
 
@@ -227,16 +253,21 @@ phép chấm chấp nhận nhiều cách diễn đạt nên nó kiểm **sự ki
 | 4 | Tool registry + mô tả cho prompt | Đủ | `Tool`, `ToolRegistry.spec` | — |
 | 5 | Chịu lỗi LLM (retry, key, model) | Đủ | `llm.py::retry_async`, `rotate_key`, `switch_model` | — |
 | 6 | Tái lập phần LLM | Đủ | completion cache; 17,8s → 0,0s, cùng digest | chưa có replay transcript |
-| 7 | Trace từng bước và từng lời gọi | Đủ | `artifacts/traces/llm.jsonl`, `agent.jsonl` | chưa có tổng kết mỗi lượt, chưa xoay vòng |
+| 7 | Trace từng bước và từng lời gọi | Đủ | `artifacts/traces/llm.jsonl`, `agent.jsonl`; mỗi dòng `agent.jsonl` có `run_id`, `result.json`/`state.json` cũng có | chưa có tổng kết mỗi lượt, chưa xoay vòng |
 | 8 | Ngân sách token **mỗi lượt agent** | Đủ (H1) | `agent --token-budget`, chạm trần → `stopped=budget`, khối `llm` trong `result.json` | — |
-| 9 | Trần thời gian **mỗi tool** | Đủ (H2) | `--tool-timeout` (và `Tool.timeout_s`); quá hạn → `ERROR: timeout`, vòng tiếp tục | chưa **giết** được truy vấn đang chạy (chỉ không chờ nó) |
+| 9 | Trần thời gian **mỗi tool** | Đủ (H2) | `--tool-timeout` (và `Tool.timeout_s`); quá hạn → `ERROR: timeout`, vòng tiếp tục; `Tool.cancel` → `CdbAdapter.interrupt()` dừng query SQLite | tool khác không có hook `cancel` vẫn có thể chạy nền |
 | 10 | Kiểm kết quả tool + lỗi có kiểu | Đủ | `ToolError(code, message)` → `ERROR[bad_filter]: ...`; `Tool.check` chạy sau mỗi kết quả, sai → `ERROR[invalid_result]`; `error_code` vào `Step` và trace | — |
 | 11 | Tham số tuỳ chọn | Đủ (H3) | `Tool.required`: thiếu khoá tuỳ chọn vẫn chạy; `spec()` đánh dấu `[optional]`; `query_events` chỉ bắt buộc `where` | — |
 | 12 | Nén quan sát | Đủ (H4) | `compact()`: list dài → `_count` + `_sample`; nói rõ "n item(s) omitted"; đo thật **58.707 → 3.059 ký tự (giảm 95%)**, `--sample-rows` đổi được | — |
 | 13 | Quản lý ngữ cảnh | Đủ | `max_prompt_chars` (24k) + `keep_recent_steps` (4): quan sát cũ bị rút gọn dần (400 → 120 → 0 ký tự) kèm nhãn "earlier observation shortened" | — |
 | 14 | Chính sách tool | Đủ (H5) | `Harness(allow_tools=..., require_read_only=True)` kiểm **trước** lần gọi đầu; allowlist sai tên là lỗi | — |
 | 15 | Người trong vòng lặp (agent) | Đủ | `--reviewer/--decision/--decision-note` → khối `human_review` trong `result.json`; mặc định in nhắc "advisory, a person decides" | — |
-| 16 | Đánh giá hành vi | Đủ (H6) | `eval/agent-tasks.jsonl` (11 task), `scripts/eval_agent.py`; chạy thật **11/11**, 3,09 bước, 4.982 token/task; kết quả ở `results/agent-eval-2026-12-01/` | mẫu còn nhỏ, một bộ dữ liệu |
+| 16 | Đánh giá hành vi | Đủ (H6) | `eval/agent-tasks.jsonl` (11 task), `scripts/eval_agent.py`; task có `must_observe`/`must_call`/`must_not_contain`/`require_grounding`, grounding mặc định, deadline, task lỗi không dừng cả bộ; baseline **11/11**, 3,09 bước, 4.982 token/task ở `results/agent-eval-2026-12-01/` | baseline đo trước grounding; chưa chạy lại được vì `402` hết credit; mẫu còn nhỏ, một bộ dữ liệu |
+| 17 | Nền tảng chỉ đọc thật (không chỉ nhãn) | Đủ | `CdbAdapter(read_only=True)`: `mode=ro`, `PRAGMA query_only`, `set_authorizer` chỉ cho bảng `events`; `select_rows` chặn `UNION`/`INTERSECT`/`EXCEPT`; timeout gọi `interrupt()` | query rất nặng vẫn tốn CPU cho tới khi SQLite nhận interrupt |
+| 18 | Che dữ liệu trước khi gửi LLM | Đủ | `agent_cli` bọc `RedactingAdapter`; `identity_values()` học host/user từ DB trước prompt đầu; hook `select_rows` học thêm; `PeakLlm` mask prompt và unmask reply | không che cmdline/domain/free text; `--redact` thêm ~3s khởi động trên CDB 4,4M dòng |
+| 19 | Hợp đồng bằng chứng + kiểm grounding | Đủ | `final` có `evidence[{obs_id, quote}]`; `check_grounding` đối chiếu quan sát, thiếu/bịa → gửi lại sửa | mới kiểm `quote`, chưa kiểm từng con số trong câu trả lời |
+| 20 | Quan sát là dữ liệu không tin cậy | Đủ | `wrap_observation` escape tag giả; `SYSTEM` qua `system=`; test injection trong `test_harness.py` | chưa có task eval injection trên dữ liệu thật |
+| 21 | Trần thời gian cả task + định danh lượt chạy | Đủ | `--deadline` → `stopped=deadline`; `Harness.run_id` vào trace, `result.json`, `state.json` | deadline chỉ kiểm trước mỗi bước, không cắt giữa lời gọi LLM/tool |
 
 ### 7.3. Đã xong trong đợt này
 
@@ -271,9 +302,9 @@ phép chấm chấp nhận nhiều cách diễn đạt nên nó kiểm **sự ki
 
 ### 7.5. Điều kiện tuyên bố "harness hoàn chỉnh"
 
-Đủ 8 dòng này thì mới gọi là xong. **Trạng thái: 8/8 đạt** (nghiệm thu ghi trong ngoặc):
+Đủ 9 dòng này thì mới gọi là xong. **Trạng thái: 9/9 đạt** (nghiệm thu ghi trong ngoặc):
 
-- [x] Một lệnh trả lời một câu hỏi, có ≥1 lời gọi tool, có `final` ở ≥ 80% lượt chạy. (11/11 trên bộ đánh giá)
+- [x] Một lệnh trả lời một câu hỏi, có ≥1 lời gọi tool, có `final` ở ≥ 80% lượt chạy. (11/11 baseline 2026-12-01; chưa chạy lại sau grounding vì hết credit API)
 - [x] Mỗi lượt có trần token và trần thời gian **thực thi**. (`--token-budget`; `--tool-timeout` chặn từng tool)
 - [x] Tool không vượt giới hạn kích thước/thời gian. (nén + cắt 2000 ký tự; timeout là quan sát, không treo vòng)
 - [x] Cùng task + cùng cache → cùng transcript, cùng kết luận. (test `test_the_same_task_with_a_warm_cache_gives_the_same_transcript`)
@@ -281,18 +312,19 @@ phép chấm chấp nhận nhiều cách diễn đạt nên nó kiểm **sự ki
 - [x] Kết luận là **advisory**, người ghi quyết định. (`--reviewer/--decision` → `human_review`)
 - [x] Có bộ đánh giá hành vi, số liệu trong báo cáo. (`scripts/eval_agent.py`, mục 4.7)
 - [x] Không có hằng số riêng của khách hàng trong `harness/`. (tool nằm ở `tools.py`; `families.yaml` cho phần lập kế hoạch)
+- [x] Dữ liệu quan sát là untrusted, tool chỉ đọc ở tầng DB, `final` phải trích dẫn quan sát, có deadline toàn task + `run_id`. (`wrap_observation`, `set_authorizer`, `check_grounding`, `--deadline`, `Harness.run_id`; test tương ứng)
 
 ### 7.6. Chỉ số riêng cho harness (đọc từ trace và bộ đánh giá)
 
 | Chỉ số | Cách đo | Đích | Hiện tại |
 |---|---|---|---|
-| Tỉ lệ đúng trên bộ đánh giá | `scripts/eval_agent.py` | ≥ 90% | **100%** (11/11) |
-| Số bước / lượt | `len(result.steps)` | ≤ 6 | 3,09 |
-| Tỉ lệ kết thúc bằng `final` | `stopped == "final"` | ≥ 80% | 100% |
+| Tỉ lệ đúng trên bộ đánh giá | `scripts/eval_agent.py` | ≥ 90% | 100% (11/11, baseline 2026-12-01 với bộ chấm cũ; bộ chấm hiện yêu cầu observation/tool, chưa đo lại) |
+| Số bước / lượt | `len(result.steps)` | ≤ 6 | 3,09 (baseline) |
+| Tỉ lệ kết thúc bằng `final` | `stopped == "final"` | ≥ 80% | 100% (baseline) |
 | Tỉ lệ phải sửa lời gọi | đếm `YOUR LAST REPLY WAS REJECTED` | ≤ 20% | chưa đo |
-| Token / lượt | `llm.total_tokens` | ≤ 20k | 4.982 |
+| Token / lượt | `llm.total_tokens` | ≤ 20k | 4.982 (baseline) |
 | Tỉ lệ cache hit | `llm.cache_hits / llm.calls` | ≥ 50% khi chạy lại | có (17,8s → 0,0s) |
-| Số lời gọi tool / lượt | trace `kind=tool` | 2–4 | ~2 |
+| Số lời gọi tool / lượt | trace `kind=tool` | 2–4 | ~2 (baseline) |
 
 ## 8. Kế hoạch phát triển
 

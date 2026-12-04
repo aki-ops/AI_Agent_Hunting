@@ -96,7 +96,7 @@ PoC/CVE công khai ─► gather ─┬─► CORE (mã, tất định) ──�
 
 **Kiểm tra quy trình trên nhiều PoC.** `python main.py check --plan plan.json --fuzz 300` kiểm 20 quy tắc (14 cho kế hoạch, 6 cho `verify` bằng 300 bộ kết quả ngẫu nhiên); 4 PoC đều đạt 20/20 sau khi sửa các lỗi tìm được. Định nghĩa "quy trình đạt chuẩn", cách từ PoC ra kế hoạch (có tách chuỗi tấn công không), cách lấy chỉ mục Splunk và số token mỗi lượt (khoảng 14–17 nghìn khi bỏ PEAK, khoảng 104 nghìn khi có PEAK, 0 cho `bind`/`verify`/`check`): [`docs/BAO-CAO-TONG-HOP.md`](docs/BAO-CAO-TONG-HOP.md).
 
-Kiểm thử: 247 test pass. Kế hoạch bằng `--offline` (không LLM) chạy được toàn bộ; xem [`docs/HUONG-DAN-SU-DUNG.md`](docs/HUONG-DAN-SU-DUNG.md).
+Kiểm thử: 333 test pass. Kế hoạch bằng `--offline` (không LLM) chạy được toàn bộ; xem [`docs/HUONG-DAN-SU-DUNG.md`](docs/HUONG-DAN-SU-DUNG.md).
 
 ## Cài đặt (Python ≥ 3.12)
 
@@ -152,8 +152,9 @@ python main.py agent --task "was host X attacked on 2016-08-10?" --redact --max-
 
 python main.py agent --tasks-file eval/batch-demo.jsonl   # chạy hàng loạt, sinh summary.md + mỗi task một thư mục
 
-python scripts/eval_agent.py            # bộ 11 task có đáp án: 11/11, 3,09 bước, 4.982 token/task
-# -> artifacts/eval/<thời gian>/report.md; kết quả mẫu ở results/agent-eval-2026-12-01/
+python scripts/eval_agent.py            # bộ 11 task; grounding bật mặc định (--no-grounding để tắt, không khuyến nghị)
+# -> artifacts/eval/<thời gian>/report.md
+# baseline 11/11 ngày 2026-12-01 (trước grounding) ở results/agent-eval-2026-12-01/; chưa chạy lại được vì API hết credit
 ```
 
 Harness nền (dùng như thư viện, cho tool khác sau này):

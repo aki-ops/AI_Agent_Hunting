@@ -33,6 +33,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--max-steps", type=int, default=4)
     p.add_argument("--token-budget", type=int, default=20000, help="per task [default: 20000]")
     p.add_argument("--tool-timeout", type=float, default=120.0)
+    p.add_argument("--deadline", type=float, default=180.0, help="seconds for the whole task [default: 180]")
+    p.add_argument("--no-grounding", dest="require_grounding", action="store_false", default=True,
+                   help="do not require citations in general; tasks with require_grounding still fail (not recommended)")
     p.add_argument("--env", default=".env")
     p.add_argument("--model", help="override LLM_MODEL")
     p.add_argument("--out", default="artifacts/eval")
@@ -45,7 +48,7 @@ def main(argv: list[str] | None = None) -> int:
     if not db.exists():
         print(f"[-] CDB not found: {db} (build it with scripts/ingest_botsv1_eval.py)", file=sys.stderr)
         return 2
-    adapter = CdbAdapter(str(db))
+    adapter = CdbAdapter(str(db), read_only=True)
     try:
         llm = build_llm(args.env, work_dir=Path(args.out) / ".peak", model=args.model)
     except LlmUnavailable as exc:
@@ -57,6 +60,7 @@ def main(argv: list[str] | None = None) -> int:
         return Harness(
             llm, telemetry_tools(adapter), max_steps=args.max_steps,
             tool_timeout_s=args.tool_timeout, budget_error=TokenBudgetExceeded,
+            require_grounding=args.require_grounding, deadline_s=args.deadline or None,
         )
 
     print(f"[+] {len(tasks)} task(s), model={llm.settings.model}, budget/task={args.token_budget:,}")

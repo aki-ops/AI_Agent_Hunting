@@ -21,6 +21,7 @@ from __future__ import annotations
 import re
 import sqlite3
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 from hunting.adapters.allowlist import validate_query_params, validate_time_window_format
@@ -43,17 +44,55 @@ from hunting.contracts.queries import (
 )
 from hunting.contracts.source_profile import ProbeSpec, TelemetrySourceProfile
 
+_SAFE_SQL_FUNCTIONS = frozenset({
+    "abs", "coalesce", "count", "date", "datetime", "glob", "hex", "ifnull",
+    "instr", "json_extract", "length", "like", "lower", "ltrim", "max", "min",
+    "nullif", "printf", "replace", "round", "rtrim", "strftime", "substr",
+    "substring", "time", "trim", "typeof", "unicode", "upper",
+})
+
+
+_SQL_STRING = re.compile(r"'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"")
+
+
+def _strip_sql_strings(text: str) -> str:
+    """Blank out quoted literals so a keyword inside a value (``cmdline LIKE '%union%'``) is not a false hit."""
+    return _SQL_STRING.sub(" ", text)
+
+
+def _select_authorizer(
+    action: int, arg1: str | None, arg2: str | None, db_name: str | None, trigger_name: str | None,
+) -> int:
+    if action == sqlite3.SQLITE_SELECT:
+        return sqlite3.SQLITE_OK
+    if action == sqlite3.SQLITE_READ:
+        return sqlite3.SQLITE_OK if arg1 == "events" else sqlite3.SQLITE_DENY
+    if action == sqlite3.SQLITE_FUNCTION:
+        return sqlite3.SQLITE_OK if str(arg2 or "").lower() in _SAFE_SQL_FUNCTIONS else sqlite3.SQLITE_DENY
+    return sqlite3.SQLITE_DENY
+
 
 class CdbAdapter:
     """SQLite-backed provider adapter for CDB telemetry."""
 
-    def __init__(self, db_path: str = ":memory:") -> None:
+    def __init__(self, db_path: str = ":memory:", *, read_only: bool = False) -> None:
         self.db_path = db_path
+        self.read_only = read_only
         # The harness runs each tool under a time limit, i.e. in a worker thread, while the connection is created
         # here. Calls are serialised (one tool at a time), so sharing the connection across threads is safe.
-        self._conn = sqlite3.connect(db_path, check_same_thread=False)
-        self._conn.row_factory = sqlite3.Row
-        self._init_schema()
+        if read_only and db_path != ":memory:":
+            uri = f"{Path(db_path).resolve().as_uri()}?mode=ro"
+            self._conn = sqlite3.connect(uri, uri=True, check_same_thread=False)
+            self._conn.row_factory = sqlite3.Row
+            self._conn.execute("PRAGMA query_only = ON;")
+            self._conn.set_authorizer(_select_authorizer)
+        else:
+            self._conn = sqlite3.connect(db_path, check_same_thread=False)
+            self._conn.row_factory = sqlite3.Row
+            self._init_schema()
+            if read_only:
+                self._conn.execute("PRAGMA query_only = ON;")
+                self._conn.set_authorizer(_select_authorizer)
 
         self.provider_id = "cdb"
         self.scope = ProviderScope(
@@ -765,27 +804,61 @@ class CdbAdapter:
         "action", "status",
     )
     _WHERE_BAD = (";", "--", "/*")
+    _WHERE_COMPOUND = re.compile(r"\b(union|intersect|except)\b", re.IGNORECASE)
 
     def select_rows(self, where: str = "1=1", limit: int = 50) -> list[dict[str, Any]]:
         """Read-only rows for the agent's query tool.
 
         ``where`` comes from an LLM, so the statement is built here (never passed in whole) and a second statement
-        cannot be smuggled in. ``limit`` is clamped, so one call cannot pull the table into a prompt.
+        cannot be smuggled in. A compound SELECT is refused as well: ``WHERE 1=0 UNION SELECT ...`` would let a
+        caller fabricate rows that never existed in the telemetry. ``limit`` is clamped, so one call cannot pull
+        the table into a prompt.
         """
         clause = str(where or "1=1").strip() or "1=1"
+        code = _strip_sql_strings(clause)
         for bad in self._WHERE_BAD:
-            if bad in clause:
+            if bad in code:
                 raise ValueError(f"where clause may not contain {bad!r}: {clause[:80]}")
+        if self._WHERE_COMPOUND.search(code):
+            raise ValueError(f"where clause may not use a compound SELECT: {clause[:80]}")
         rows = max(1, min(int(limit or 50), 200))
         sql = (
             f"SELECT {', '.join(self._AGENT_COLUMNS)} FROM events WHERE {clause} "
             "ORDER BY timestamp LIMIT ?"
         )
         try:
+            if not self.read_only:
+                self._conn.set_authorizer(_select_authorizer)
             cur = self._conn.execute(sql, (rows,))
+            return [dict(row) for row in cur.fetchall()]
         except sqlite3.Error as exc:
             raise ValueError(f"query failed: {exc}") from exc
-        return [dict(row) for row in cur.fetchall()]
+        finally:
+            if not self.read_only:
+                self._conn.set_authorizer(None)
+
+    def identity_values(self) -> dict[str, list[str]]:
+        """Distinct host/user values, used to mask identifiers that appear before the first row is read.
+
+        Only the two low-cardinality identity columns are returned; IPs are masked by ``Redactor`` directly.
+        """
+        values: dict[str, list[str]] = {}
+        for field in ("host", "user"):
+            try:
+                cur = self._conn.execute(
+                    f"SELECT DISTINCT {field} FROM events WHERE {field} IS NOT NULL AND {field} <> ''"
+                )
+                values[field] = [str(row[0]) for row in cur.fetchall()]
+            except sqlite3.Error:
+                values[field] = []
+        return values
+
+    def interrupt(self) -> None:
+        """Abort a statement running on this connection; safe to call from the harness timeout thread."""
+        try:
+            self._conn.interrupt()
+        except sqlite3.Error:
+            pass
 
     def describe_data(self) -> str:
         """Markdown description of the telemetry this adapter can search.

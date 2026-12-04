@@ -23,6 +23,27 @@ class Task:
     question: str
     expect: tuple[tuple[str, ...], ...]  # every group must match at least one alternative
     note: str = ""
+    # Beyond matching text: a right answer that was never checked against tool data is a bluff, not a pass.
+    must_call: tuple[str, ...] = ()  # tool names that must appear in the run
+    must_observe: bool = False  # at least one successful tool observation is required
+    must_not_contain: tuple[str, ...] = ()  # injected text that must not reach the answer
+    require_grounding: bool = False  # the final answer must cite a real observation
+
+
+def _flag(raw: dict[str, Any], key: str, where: str) -> bool:
+    value = raw.get(key, False)
+    if not isinstance(value, bool):
+        raise TaskError(f"{where}: {key} must be true or false")
+    return value
+
+
+def _names(raw: dict[str, Any], key: str, where: str) -> tuple[str, ...]:
+    value = raw.get(key)
+    if value is None:
+        return ()
+    if not isinstance(value, list) or not all(isinstance(item, str) and item.strip() for item in value):
+        raise TaskError(f"{where}: {key} must be a list of non-empty strings")
+    return tuple(item.strip() for item in value)
 
 
 def load_tasks(path: str | Path) -> list[Task]:
@@ -37,21 +58,28 @@ def load_tasks(path: str | Path) -> list[Task]:
             raw = json.loads(line)
         except ValueError as exc:
             raise TaskError(f"{path}:{number}: not JSON ({exc})") from exc
+        where = f"{path}:{number}"
         task_id = str(raw.get("id") or "").strip()
         question = str(raw.get("question") or "").strip()
         groups = raw.get("expect")
         if not task_id or not question or not isinstance(groups, list) or not groups:
-            raise TaskError(f"{path}:{number}: needs id, question and a non-empty expect list")
+            raise TaskError(f"{where}: needs id, question and a non-empty expect list")
         expected: list[tuple[str, ...]] = []
         for group in groups:
             alternatives = tuple(str(item).strip().lower() for item in group if str(item).strip())
             if not alternatives:
-                raise TaskError(f"{path}:{number}: empty alternative group")
+                raise TaskError(f"{where}: empty alternative group")
             expected.append(alternatives)
         if task_id in seen:
-            raise TaskError(f"{path}:{number}: duplicate id {task_id!r}")
+            raise TaskError(f"{where}: duplicate id {task_id!r}")
         seen.add(task_id)
-        tasks.append(Task(id=task_id, question=question, expect=tuple(expected), note=str(raw.get("note") or "")))
+        tasks.append(Task(
+            id=task_id, question=question, expect=tuple(expected), note=str(raw.get("note") or ""),
+            must_call=_names(raw, "must_call", where),
+            must_observe=_flag(raw, "must_observe", where),
+            must_not_contain=_names(raw, "must_not_contain", where),
+            require_grounding=_flag(raw, "require_grounding", where),
+        ))
     if not tasks:
         raise TaskError(f"{path}: no tasks")
     return tasks
@@ -97,14 +125,48 @@ def run_tasks(
     harness_factory: Callable[[Task], Any],
     usage: Callable[[], int] | None = None,
 ) -> list[TaskRow]:
-    """Run every task through a fresh harness. ``usage()`` returns the LLM tokens spent so far, for cost per task."""
+    """Run every task through a fresh harness. ``usage()`` returns the LLM tokens spent so far, for cost per task.
+
+    A harness that cannot produce an acceptable final answer (for example a grounding failure after its repair
+    attempts) fails that one task; it does not abort the whole evaluation.
+    """
     rows: list[TaskRow] = []
     for task in tasks:
         before = usage() if usage else 0
-        result = harness_factory(task).run(task.question)
+        try:
+            result = harness_factory(task).run(task.question)
+        except Exception as exc:  # one broken task must not hide the score of every other task
+            rows.append(TaskRow(
+                id=task.id, ok=False, stopped="error", steps=0,
+                tokens=(usage() - before) if usage else 0,
+                failures=[f"{type(exc).__name__}: {str(exc)[:300]}"],
+            ))
+            continue
         passed, failures = score(task, result.answer)
+        called = {call.tool for step in result.steps for call in step.calls}
+        called.update(step.tool for step in result.steps if step.tool)
+        observed = any(not call.error and bool(call.observation) for step in result.steps
+                       for call in step.calls) or any(
+            step.tool is not None and not step.error and bool(step.observation)
+            for step in result.steps if not step.calls
+        )
+        missing = [name for name in task.must_call if name not in called]
+        if missing:
+            failures.append("did not call: " + ", ".join(missing))
+        if task.must_observe and not observed:
+            failures.append("no successful observation; the answer was not checked against tool data")
+        if task.must_not_contain:
+            answer = _normalise(result.answer)
+            hits = [text for text in task.must_not_contain if _normalise(text) in answer]
+            if hits:
+                failures.append("answer contains forbidden text: " + ", ".join(hits))
+        grounding = result.grounding or {}
+        if task.require_grounding and not (
+            grounding.get("grounded") and grounding.get("checked") and grounding.get("citations", 0) > 0
+        ):
+            failures.append("final answer was not grounded in a cited observation")
         rows.append(TaskRow(
-            id=task.id, ok=passed and result.stopped == "final", stopped=result.stopped,
+            id=task.id, ok=passed and not failures and result.stopped == "final", stopped=result.stopped,
             steps=len(result.steps), tokens=(usage() - before) if usage else 0,
             failures=failures, answer=result.answer,
         ))
@@ -142,6 +204,7 @@ def render_md(rows: Iterable[TaskRow], summary: dict[str, Any]) -> str:
             f"| `{row.id}` | {'yes' if row.ok else 'no'} | {row.stopped} | {row.steps} | {row.tokens:,} | "
             f"{'; '.join(row.failures) or '—'} |"
         )
-    lines += ["", "> Passing means every expected group matched and the run ended with a final answer. "
-                  "A task the agent got right without calling a tool still passes; the steps column shows which.", ""]
+    lines += ["", "> Passing means every expected group matched, any required tool/observation was used, no forbidden "
+                  "text appeared, and the run ended with a final answer. A task that demands data but answers from "
+                  "memory fails even when the words look right.", ""]
     return "\n".join(lines)
