@@ -290,7 +290,10 @@ Thang này đo **harness**, không đo năng lực săn tìm mối đe dọa; d�
 | Lỗi tool có mã, kiểm kết quả, ngân sách prompt, người duyệt (đóng L3) | `3201501` |
 | Chạy hàng loạt bằng `--tasks-file` (H9) | `e351653` |
 | Lưu trạng thái lượt chạy + `--resume` (H7) | `c9cda51` |
-| Nhiều tool trong một bước (H8) | commit này |
+| Nhiều tool trong một bước (H8) | `3829286` |
+| Siết harness + eval: chỉ đọc 3 lớp, untrusted observation, grounding, redaction, deadline, `run_id` | `b0d1e19` |
+| Cảnh báo số chưa đối chiếu, kiểm `must_filter`, bộ task injection | `3d63c39` |
+| Che email/IPv6/MAC, domain tùy chọn, tool `count_events` | `1314049` |
 
 ### 7.4. Việc còn lại để thành harness hoàn chỉnh
 
