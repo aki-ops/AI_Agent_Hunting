@@ -370,8 +370,49 @@ def test_grounding_accepts_a_step_level_id_and_normalises_whitespace_and_case():
         '"evidence": [{"obs_id": "s1", "quote": "2026-11-23T00:00:00z"}]}',
     )
     result = Harness(llm, [_clock()], require_grounding=True).run("time?")
-    assert result.grounding == {"checked": True, "grounded": True, "citations": 1, "errors": []}
+    assert result.grounding == {
+        "checked": True, "grounded": True, "citations": 1, "errors": [],
+        "numbers_checked": 3, "numbers_unverified": [],
+    }
     assert result.evidence == [{"obs_id": "s1", "quote": "2026-11-23T00:00:00z"}]
+
+
+def _rows_tool() -> Tool:
+    return Tool("rows", "Row count.", {}, lambda args: {"rows": 66, "events": []})
+
+
+def test_a_number_that_no_observation_contains_is_reported_but_not_blocking():
+    llm = Scripted(
+        '{"thought": "count", "tool": "rows", "args": {}}',
+        '{"thought": "done", "final": "There are 999,999 rows.", '
+        '"evidence": [{"obs_id": "s1_c1", "quote": "66"}]}',
+    )
+    result = Harness(llm, [_rows_tool()], require_grounding=True).run("how many rows?")
+    assert result.stopped == "final" and result.grounding["grounded"] is True
+    assert result.grounding["numbers_checked"] == 1
+    assert result.grounding["numbers_unverified"] == ["999999"]
+
+
+def test_a_number_in_the_observation_is_not_reported():
+    llm = Scripted(
+        '{"thought": "count", "tool": "rows", "args": {}}',
+        '{"thought": "done", "final": "There are 66 rows.", '
+        '"evidence": [{"obs_id": "s1_c1", "quote": "66"}]}',
+    )
+    result = Harness(llm, [_rows_tool()], require_grounding=True).run("how many rows?")
+    assert result.grounding["numbers_checked"] == 1
+    assert result.grounding["numbers_unverified"] == []
+
+
+def test_a_number_already_in_the_question_is_not_a_claim():
+    llm = Scripted(
+        '{"thought": "count", "tool": "rows", "args": {}}',
+        '{"thought": "done", "final": "event_id 4688 has 66 rows.", '
+        '"evidence": [{"obs_id": "s1_c1", "quote": "66"}]}',
+    )
+    result = Harness(llm, [_rows_tool()], require_grounding=True).run("how many rows for event_id 4688?")
+    assert result.grounding["numbers_checked"] == 1
+    assert result.grounding["numbers_unverified"] == []
 
 
 def test_grounding_does_not_require_evidence_when_no_tool_succeeded():

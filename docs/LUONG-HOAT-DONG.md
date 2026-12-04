@@ -96,7 +96,7 @@ flowchart TD
 | 8c | Kiểm kết quả tool, lỗi có mã | `harness/loop.py::Harness._call_tool`, `ToolError`, `Tool.check` |
 | 8d | Giữ prompt trong ngân sách | `harness/loop.py::Harness._prompt` (`max_prompt_chars`, rút gọn quan sát cũ) |
 | 8e | Bọc quan sát là dữ liệu không tin cậy | `harness/loop.py::wrap_observation` (`<untrusted_observation>` + escape tag giả); `SYSTEM` đi qua `system=` |
-| 8f | Kiểm bằng chứng của `final` | `harness/loop.py::check_grounding`: mỗi `evidence` phải trỏ `obs_id` có thật và `quote` phải nằm trong quan sát đó; thiếu bằng chứng khi đã có quan sát → gửi lại sửa |
+| 8f | Kiểm bằng chứng của `final` | `harness/loop.py::check_grounding`: mỗi `evidence` phải trỏ `obs_id` có thật và `quote` phải nằm trong quan sát đó; thiếu bằng chứng khi đã có quan sát → gửi lại sửa. Số trong `final` không thấy trong quan sát → chỉ cảnh báo `numbers_unverified`, không chặn |
 | 8g | Trần thời gian cả task + `run_id` | `harness/loop.py::Harness.run` (`deadline_s` → `stopped=deadline`), `Harness.run_id` ghi vào mọi trace, `result.json` và `state.json` |
 | 10 | Người duyệt ghi quyết định | `agent_cli.py::main` → `human_review` trong `result.json` |
 | 9 | Trace tool/step/final | `harness/loop.py::Harness._trace` (mỗi dòng có `run_id`) |
@@ -155,7 +155,7 @@ flowchart TD
 | `src/hunting/plan/` | `core.py` (lõi), `build.py` (ghép + LLM), `safety.py` (kiểm SPL), `verify.py` (quyết định), `runbook.py`, `conformance.py`, `digest.py`, `render.py` (bind), `files.py` (ghi), `language.py`, `schema.py` (hợp đồng), `catalog.py` (nguồn/placeholder), `conventions.py` (**một nguồn từ vựng**) |
 | `src/hunting/harness/` | `loop.py` (Tool, ToolRegistry, Harness) |
 | `src/hunting/tools.py` | tool đọc CDB: `describe_data`, `query_events` |
-| `src/hunting/eval/` | bộ đánh giá hành vi: `load_tasks`, `score`, `run_tasks`, `summarise`, `render_md`; ngoài khớp chuỗi còn kiểm `must_observe`/`must_call`/`must_not_contain`/`require_grounding`; runner ở `scripts/eval_agent.py`, task ở `eval/agent-tasks.jsonl` |
+| `src/hunting/eval/` | bộ đánh giá hành vi: `load_tasks`, `score`, `run_tasks`, `summarise`, `render_md`; ngoài khớp chuỗi còn kiểm `must_observe`/`must_call`/`must_filter`/`must_not_contain`/`must_not_start_with`/`require_grounding`; runner ở `scripts/eval_agent.py`, task ở `eval/agent-tasks.jsonl` và `eval/injection-tasks.jsonl` |
 | `src/hunting/agent_cli.py` | lệnh `agent`: harness + tool + transcript |
 | `src/hunting/llm.py` | tầng LLM dùng chung + cache + trace + đếm token |
 | `src/hunting/prepare.py` | cầu nối PEAK Assistant, cache Prepare, chặn vòng planner |
@@ -171,7 +171,7 @@ flowchart TD
 | `results/` | kết quả đã kiểm chứng, đưa vào báo cáo |
 | `artifacts/` | đầu ra chạy (git-ignored): `plans/`, `runs/`, `.cache/intel`, `.cache/llm`, `traces/` |
 | `data/` | SQLite lớn (git-ignored) |
-| `tests/unit/` | 333 test; xem bảng nhóm test trong `HUONG-DAN-SU-DUNG.md` |
+| `tests/unit/` | 339 test; xem bảng nhóm test trong `HUONG-DAN-SU-DUNG.md` |
 | `docs/thesis/` | luận văn (chương md + script dựng docx/pdf) |
 
 ## 8. Muốn sửa X thì vào đâu

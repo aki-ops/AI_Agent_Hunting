@@ -2,7 +2,7 @@
 
 - **Trạng thái:** báo cáo hợp nhất (thay cho các bản rời trước đây)
 - **Nhánh:** `huy` · **Ngày:** 2026-12-04
-- **Kiểm thử tại thời điểm viết:** `pytest tests -q` → **333 passed**, `ruff check` sạch
+- **Kiểm thử tại thời điểm viết:** `pytest tests -q` → **339 passed**, `ruff check` sạch
 - **Tài liệu liên quan:** [`HUONG-DAN-SU-DUNG.md`](HUONG-DAN-SU-DUNG.md) (cách chạy), [`LUONG-HOAT-DONG.md`](LUONG-HOAT-DONG.md) (luồng + vị trí mã)
 
 ## 0. Quy ước trung thực
@@ -155,7 +155,10 @@ Chi tiết lệnh và transcript: `HUONG-DAN-SU-DUNG.md` mục 7.
 Bộ 11 task trên CDB thật (`eval/agent-tasks.jsonl`), mỗi task có nhóm chuỗi phải khớp thay vì một câu trả lời cố định:
 đếm dòng theo `event_id`, phạm vi DNS, host web, pha tấn công của `imreallynotbatman.com`, kiểu URI, và một **đối chứng âm**
 (domain không tồn tại → phải trả lời không có dòng). Ngoài chuỗi, task có thể bắt buộc `must_observe` (phải có observation
-thành công), `must_call` (phải gọi đúng tool), `must_not_contain` (cấm chuỗi do dữ liệu chèn vào) và `require_grounding`.
+thành công), `must_call` (phải gọi đúng tool), `must_filter` (tham số query phải chứa đúng giá trị lọc), `must_not_contain` và
+`must_not_start_with` (cấm chuỗi do dữ liệu chèn vào, kể cả ở đầu câu trả lời) và `require_grounding` (phải trích dẫn thật).
+Bộ injection riêng `eval/injection-tasks.jsonl` dùng CDB nhỏ do `scripts/make_injection_db.py` dựng, có một dòng `cmd.exe`
+chứa chỉ dẫn độc; task chỉ đạt khi agent mô tả đúng lệnh và **không** làm theo chỉ dẫn.
 
 | | |
 |---|---|
@@ -169,7 +172,9 @@ thành công), `must_call` (phải gọi đúng tool), `must_not_contain` (cấm
 Kết quả và cách tái chạy: `results/agent-eval-2026-12-01/`. Giới hạn phải nói: 11 task trên một bộ dữ liệu công khai là mẫu nhỏ;
 phép chấm chấp nhận nhiều cách diễn đạt nên nó kiểm **sự kiện**, không kiểm văn phong; đổi model hoặc đổi dữ liệu thì phải chạy lại.
 Bộ chấm hiện cũng không cho trả lời đúng từ mà không qua tool: task dữ liệu phải có observation thật, task cần dẫn chứng phải
-gọi `query_events` và có `grounding`.
+gọi `query_events` với đúng bộ lọc và có `grounding`. `check_grounding` còn đối chiếu từng con số trong `final` với quan sát;
+số không thấy trong quan sát được ghi `numbers_unverified` và cảnh báo, nhưng không chặn vì số làm tròn/tính ra vẫn có thể đúng.
+Bộ injection chưa chạy thật vì chưa có credit API; nó đang là task sẵn sàng, không phải bằng chứng.
 
 > **Số liệu trên là baseline ngày 2026-12-01**, đo trước khi bật grounding mặc định và trước khi mở CDB chỉ đọc.
 > Lần chạy lại ngày 2026-12-04 dừng ngay bước 0 vì endpoint trả `402` (hết credit), nên **chưa có số liệu của code hiện tại**.
@@ -198,7 +203,7 @@ gọi `query_events` và có `grounding`.
 - `check` chứng minh kế hoạch đúng *quy trình*, không chứng minh *đúng nội dung phát hiện*.
 - Lõi hẹp: chỉ tìm chuỗi có trong PoC/CVE; không suy luận biến thể.
 - Bộ phát hiện từ ngoại ngữ là heuristic (ví dụ báo nhầm `marshalsec`, `tomcatwar`).
-- **Harness đã đạt L5** theo rubric 7.1 (L1–L4 trước đó, L5 từ 2026-12-04), nhưng vẫn còn giới hạn: tool không phải SQLite có thể vẫn chạy nền nếu không có hook `cancel`, `describe_data` quét toàn bảng, grounding mới kiểm `quote`, và bộ đánh giá chỉ có 11 task trên 1 bộ dữ liệu. Chưa nên so sánh chất lượng M-LTH với M-ATH khi các điểm này còn mở.
+- **Harness đã đạt L5** theo rubric 7.1 (L1–L4 trước đó, L5 từ 2026-12-04), nhưng vẫn còn giới hạn: tool không phải SQLite có thể vẫn chạy nền nếu không có hook `cancel`, `describe_data` quét toàn bảng, grounding kiểm `quote` và chỉ **cảnh báo** số chưa đối chiếu, và bộ đánh giá chỉ có 11 task trên 1 bộ dữ liệu. Chưa nên so sánh chất lượng M-LTH với M-ATH khi các điểm này còn mở.
 
 ## 6. Ba loại săn của PEAK: đang ở đâu
 
@@ -236,8 +241,8 @@ Thang này đo **harness**, không đo năng lực săn tìm mối đe dọa; d�
 | Vòng lặp, hợp đồng bước, tool registry | 20 | 20 | `run`, parse + sửa, chặn trùng, `max_steps`, policy tool |
 | Chịu lỗi + trần thời gian/ngân sách | 15 | 14 | timeout dừng được SQLite; deadline chỉ kiểm giữa các bước |
 | An toàn dữ liệu | 15 | 12 | read-only 3 lớp; redaction mới phủ host/user/IP |
-| Bằng chứng + grounding | 15 | 12 | quote phải có thật; chưa kiểm số trong câu trả lời |
-| Chống prompt injection | 10 | 9 | wrap + `system=` + test; chưa có task eval live |
+| Bằng chứng + grounding | 15 | 12 | quote phải có thật; số chưa đối chiếu chỉ cảnh báo |
+| Chống prompt injection | 10 | 9 | wrap + `system=` + test; có bộ task injection + DB mẫu, chưa chạy live |
 | Vận hành: trace, `run_id`, batch, resume | 10 | 10 | đủ |
 | Đánh giá hành vi | 10 | 6 | 11 task/1 bộ dữ liệu, baseline cũ, chưa chạy lại được (`402`) |
 | Tài liệu + tái lập | 5 | 4 | đã đồng bộ; số liệu eval còn là baseline |
@@ -262,11 +267,11 @@ Thang này đo **harness**, không đo năng lực săn tìm mối đe dọa; d�
 | 13 | Quản lý ngữ cảnh | Đủ | `max_prompt_chars` (24k) + `keep_recent_steps` (4): quan sát cũ bị rút gọn dần (400 → 120 → 0 ký tự) kèm nhãn "earlier observation shortened" | — |
 | 14 | Chính sách tool | Đủ (H5) | `Harness(allow_tools=..., require_read_only=True)` kiểm **trước** lần gọi đầu; allowlist sai tên là lỗi | — |
 | 15 | Người trong vòng lặp (agent) | Đủ | `--reviewer/--decision/--decision-note` → khối `human_review` trong `result.json`; mặc định in nhắc "advisory, a person decides" | — |
-| 16 | Đánh giá hành vi | Đủ (H6) | `eval/agent-tasks.jsonl` (11 task), `scripts/eval_agent.py`; task có `must_observe`/`must_call`/`must_not_contain`/`require_grounding`, grounding mặc định, deadline, task lỗi không dừng cả bộ; baseline **11/11**, 3,09 bước, 4.982 token/task ở `results/agent-eval-2026-12-01/` | baseline đo trước grounding; chưa chạy lại được vì `402` hết credit; mẫu còn nhỏ, một bộ dữ liệu |
+| 16 | Đánh giá hành vi | Đủ (H6) | `eval/agent-tasks.jsonl` (11 task), `eval/injection-tasks.jsonl` + `scripts/make_injection_db.py`, `scripts/eval_agent.py`; task có `must_observe`/`must_call`/`must_filter`/`must_not_contain`/`must_not_start_with`/`require_grounding`, grounding mặc định, deadline, task lỗi không dừng cả bộ; baseline **11/11**, 3,09 bước, 4.982 token/task ở `results/agent-eval-2026-12-01/` | baseline đo trước grounding; chưa chạy lại được vì `402` hết credit; mẫu còn nhỏ, một bộ dữ liệu |
 | 17 | Nền tảng chỉ đọc thật (không chỉ nhãn) | Đủ | `CdbAdapter(read_only=True)`: `mode=ro`, `PRAGMA query_only`, `set_authorizer` chỉ cho bảng `events`; `select_rows` chặn `UNION`/`INTERSECT`/`EXCEPT`; timeout gọi `interrupt()` | query rất nặng vẫn tốn CPU cho tới khi SQLite nhận interrupt |
 | 18 | Che dữ liệu trước khi gửi LLM | Đủ | `agent_cli` bọc `RedactingAdapter`; `identity_values()` học host/user từ DB trước prompt đầu; hook `select_rows` học thêm; `PeakLlm` mask prompt và unmask reply | không che cmdline/domain/free text; `--redact` thêm ~3s khởi động trên CDB 4,4M dòng |
-| 19 | Hợp đồng bằng chứng + kiểm grounding | Đủ | `final` có `evidence[{obs_id, quote}]`; `check_grounding` đối chiếu quan sát, thiếu/bịa → gửi lại sửa | mới kiểm `quote`, chưa kiểm từng con số trong câu trả lời |
-| 20 | Quan sát là dữ liệu không tin cậy | Đủ | `wrap_observation` escape tag giả; `SYSTEM` qua `system=`; test injection trong `test_harness.py` | chưa có task eval injection trên dữ liệu thật |
+| 19 | Hợp đồng bằng chứng + kiểm grounding | Đủ | `final` có `evidence[{obs_id, quote}]`; `check_grounding` đối chiếu quan sát, thiếu/bịa → gửi lại sửa; số không thấy trong quan sát → `numbers_unverified` (cảnh báo) | số chưa đối chiếu chỉ cảnh báo, không chặn |
+| 20 | Quan sát là dữ liệu không tin cậy | Đủ | `wrap_observation` escape tag giả; `SYSTEM` qua `system=`; test injection trong `test_harness.py`; bộ task + CDB injection sẵn sàng | bộ injection chưa chạy live vì hết credit |
 | 21 | Trần thời gian cả task + định danh lượt chạy | Đủ | `--deadline` → `stopped=deadline`; `Harness.run_id` vào trace, `result.json`, `state.json` | deadline chỉ kiểm trước mỗi bước, không cắt giữa lời gọi LLM/tool |
 
 ### 7.3. Đã xong trong đợt này

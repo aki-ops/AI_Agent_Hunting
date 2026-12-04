@@ -241,13 +241,46 @@ def _norm_ws(text: str) -> str:
     return " ".join(str(text or "").lower().split())
 
 
+# A fact-like number: at least two digits, so "1" in a sentence is not treated as a claim.
+_NUMBER_CLAIM = re.compile(r"(?<![\w.])(\d[\d,]*(?:\.\d+)?)(?![\w])")
+
+
+def _number_claims(text: str) -> list[str]:
+    """Numbers a reader would check, in order, without duplicates (``3,642,895`` -> ``3642895``)."""
+    claims: list[str] = []
+    for raw in _NUMBER_CLAIM.findall(str(text or "")):
+        value = raw.replace(",", "").rstrip(".")
+        if len(value.replace(".", "")) >= 2 and value not in claims:
+            claims.append(value)
+    return claims
+
+
+def _observation_texts(steps: list[Step]) -> list[str]:
+    """Successful tool output only: an error message is not evidence for a number."""
+    texts = [call.observation for step in steps for call in step.calls if not call.error and call.observation]
+    if texts:
+        return texts
+    return [step.observation for step in steps if step.tool is not None and not step.error and step.observation]
+
+
+def _contains_number(text: str, value: str) -> bool:
+    return re.search(r"(?<!\d)" + re.escape(value) + r"(?!\d)", str(text or "").replace(",", "")) is not None
+
+
 def check_grounding(
     evidence: Any,
     steps: list[Step],
     *,
     require_when_observed: bool = False,
+    answer: str = "",
+    question: str = "",
 ) -> tuple[list[dict[str, Any]], dict[str, Any], str]:
-    """Verify final evidence citations against recorded tool observations."""
+    """Verify final evidence citations against recorded tool observations.
+
+    Quote provenance is enforced: a missing or fabricated citation is an error the model must repair. Numbers in the
+    answer are only *reported* when no observation contains them (``numbers_unverified``), because a derived or rounded
+    value can be legitimate; the reviewer decides. Numbers already present in the question are not treated as claims.
+    """
     obs_by_id: dict[str, str] = {}
     step_obs: dict[int, str] = {}
     has_non_error_obs = False
@@ -264,20 +297,27 @@ def check_grounding(
         if not step.calls and not step.error:
             has_non_error_obs = True
 
+    observation_texts = _observation_texts(steps)
+    question_numbers = set(_number_claims(question))
+    claims = [value for value in _number_claims(answer) if value not in question_numbers]
+    unverified = [value for value in claims if not any(_contains_number(text, value) for text in observation_texts)]
+    numbers = {"numbers_checked": len(claims), "numbers_unverified": unverified}
+
     if evidence is None:
         items: list[Any] = []
     elif isinstance(evidence, list):
         items = evidence
     else:
-        return [], {"checked": True, "grounded": False, "citations": 0, "errors": ["evidence must be a list"]}, (
+        return [], {"checked": True, "grounded": False, "citations": 0, "errors": ["evidence must be a list"],
+                    **numbers}, (
             '"evidence" must be a list of {"obs_id": "...", "quote": "..."} objects'
         )
 
     if not items:
         if require_when_observed and has_non_error_obs:
             err = 'missing "evidence": cite at least one {"obs_id": "...", "quote": "..."} from the observations'
-            return [], {"checked": True, "grounded": False, "citations": 0, "errors": [err]}, err
-        return [], {"checked": False, "grounded": True, "citations": 0, "errors": []}, ""
+            return [], {"checked": True, "grounded": False, "citations": 0, "errors": [err], **numbers}, err
+        return [], {"checked": False, "grounded": True, "citations": 0, "errors": [], **numbers}, ""
 
     errors: list[str] = []
     normalized: list[dict[str, Any]] = []
@@ -311,7 +351,7 @@ def check_grounding(
             continue
         normalized.append({"obs_id": obs_id or f"s{step_num}", "quote": quote})
 
-    report = {"checked": True, "grounded": not errors, "citations": len(normalized), "errors": errors}
+    report = {"checked": True, "grounded": not errors, "citations": len(normalized), "errors": errors, **numbers}
     return normalized, report, "; ".join(errors)
 
 
@@ -704,6 +744,7 @@ class Harness:
                 if step.tool is None:
                     normalized_ev, grounding_report, ev_complaint = check_grounding(
                         step.evidence, steps, require_when_observed=self.require_grounding,
+                        answer=step.observation, question=task,
                     )
                     if ev_complaint:
                         complaint = ev_complaint

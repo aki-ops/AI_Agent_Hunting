@@ -112,6 +112,10 @@ def _transcript(task: str, result, model: str, error: str = "") -> str:
     if result.grounding:
         lines.append(f"- **Grounding:** grounded={result.grounding.get('grounded')} "
                      f"citations={result.grounding.get('citations', 0)}")
+        unverified = result.grounding.get("numbers_unverified") or []
+        if unverified:
+            lines.append(f"- **Numbers not found in observations:** {', '.join(unverified)} "
+                         "(verify manually; this does not block the answer)")
     lines += ["", "## Answer", "", result.answer or "_(none)_", "", "## Steps", ""]
     if not result.steps:
         lines.append("_(no step was produced)_")

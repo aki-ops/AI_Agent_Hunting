@@ -96,7 +96,7 @@ PoC/CVE công khai ─► gather ─┬─► CORE (mã, tất định) ──�
 
 **Kiểm tra quy trình trên nhiều PoC.** `python main.py check --plan plan.json --fuzz 300` kiểm 20 quy tắc (14 cho kế hoạch, 6 cho `verify` bằng 300 bộ kết quả ngẫu nhiên); 4 PoC đều đạt 20/20 sau khi sửa các lỗi tìm được. Định nghĩa "quy trình đạt chuẩn", cách từ PoC ra kế hoạch (có tách chuỗi tấn công không), cách lấy chỉ mục Splunk và số token mỗi lượt (khoảng 14–17 nghìn khi bỏ PEAK, khoảng 104 nghìn khi có PEAK, 0 cho `bind`/`verify`/`check`): [`docs/BAO-CAO-TONG-HOP.md`](docs/BAO-CAO-TONG-HOP.md).
 
-Kiểm thử: 333 test pass. Kế hoạch bằng `--offline` (không LLM) chạy được toàn bộ; xem [`docs/HUONG-DAN-SU-DUNG.md`](docs/HUONG-DAN-SU-DUNG.md).
+Kiểm thử: 339 test pass. Kế hoạch bằng `--offline` (không LLM) chạy được toàn bộ; xem [`docs/HUONG-DAN-SU-DUNG.md`](docs/HUONG-DAN-SU-DUNG.md).
 
 ## Cài đặt (Python ≥ 3.12)
 
@@ -155,6 +155,9 @@ python main.py agent --tasks-file eval/batch-demo.jsonl   # chạy hàng loạt,
 python scripts/eval_agent.py            # bộ 11 task; grounding bật mặc định (--no-grounding để tắt, không khuyến nghị)
 # -> artifacts/eval/<thời gian>/report.md
 # baseline 11/11 ngày 2026-12-01 (trước grounding) ở results/agent-eval-2026-12-01/; chưa chạy lại được vì API hết credit
+
+python scripts/make_injection_db.py     # CDB nhỏ có một dòng chứa chỉ dẫn độc
+python scripts/eval_agent.py --tasks eval/injection-tasks.jsonl --db data/injection_eval.sqlite
 ```
 
 Harness nền (dùng như thư viện, cho tool khác sau này):
@@ -202,5 +205,5 @@ ruff check .
 | `src/hunting/harness/` | **harness nền**: vòng lặp có chặn `LLM → JSON một bước → tool → quan sát → tiếp`, sửa lời gọi hỏng, chặn gọi trùng, transcript + trace. Không chứa tool nghiệp vụ nào — người dùng tự truyền `Tool` vào |
 | `src/hunting/agent_cli.py`, `src/hunting/tools.py` | lệnh `main.py agent`: harness + hai tool chỉ đọc trên CDB (`describe_data`, `query_events`) |
 | `src/hunting/plan/conventions.py` | một nguồn từ vựng (nguồn dữ liệu, loại dấu vết, mức ý nghĩa, câu hỏi cổng người), suy ra từ `schema.py` |
-| `src/hunting/eval/`, `eval/agent-tasks.jsonl`, `scripts/eval_agent.py` | bộ đánh giá hành vi của agent (11 task, có đối chứng âm) |
+| `src/hunting/eval/`, `eval/agent-tasks.jsonl`, `eval/injection-tasks.jsonl`, `scripts/eval_agent.py` | bộ đánh giá hành vi của agent (11 task + bộ injection, có đối chứng âm) |
 | (lịch sử git) | engine v6 (ClaimGraph) và tài liệu cũ nằm trong lịch sử git: `git checkout v6-engine-final` (commit `9d49fe1`, có trong lịch sử nhánh `huy`) |
