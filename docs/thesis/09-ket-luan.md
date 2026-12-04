@@ -4,7 +4,7 @@
 
 Đồ án đã tái cấu trúc một kho mã săn mối đe dọa cỡ lớn thành một hệ thống nhỏ gọn, tích hợp PEAK Assistant của Cisco Talos cho pha Prepare, giữ pha Execute tất định trên telemetry, và bổ sung pha Act dưới dạng khuyến nghị có xếp hạng để người săn quyết định. Các mục tiêu đề ra ở mục 1.3 được đánh giá như sau.
 
-- **Làm gọn kho:** mã nguồn giảm từ khoảng 36.400 xuống khoảng 9.400 dòng (gồm khoảng 2.300 dòng của luồng Prepare-only), số tệp kiểm thử từ khoảng 80 xuống 17 (346 bài, đều đạt; adapter Splunk khoảng 2.300 dòng cùng tám bài kiểm thử Splunk thật đã gỡ khỏi nhánh chính, còn ở commit `4dace56`), bảo toàn khả năng khôi phục qua thẻ `v6-engine-final`.
+- **Làm gọn kho:** mã nguồn giảm từ khoảng 36.400 xuống khoảng 9.400 dòng (gồm khoảng 2.300 dòng của luồng Prepare-only), số tệp kiểm thử từ khoảng 80 xuống 18 (359 bài, đều đạt; adapter Splunk khoảng 2.300 dòng cùng tám bài kiểm thử Splunk thật đã gỡ khỏi nhánh chính, còn ở commit `4dace56`), bảo toàn khả năng khôi phục qua thẻ `v6-engine-final`.
 - **Tích hợp PEAK Assistant:** cầu nối `prepare.py` gọi `able_table` và `plan_hunt`, chạy thành công trên cả bốn PoC với hai cấu hình LLM khác nhau, có gọi lại có backoff và quay về chế độ không LLM khi lỗi.
 - **Khuyến nghị hỗ trợ quyết định:** năm loại khuyến nghị, độ tin cậy, lý do, giới hạn, lựa chọn xếp hạng, câu hỏi và rủi ro; mọi khuyến nghị có `decision_required = true`.
 - **LLM tuỳ chọn:** hệ thống chạy trọn vẹn với `--offline` hoặc khi `.env` chưa điền, có kiểm thử riêng, và có thể chọn mô hình miễn phí qua `--model`; một mô hình miễn phí (`nvidia/nemotron-3-super-120b-a12b:free`) đã chạy hết bốn PoC cho cùng khuyến nghị như mô hình trả phí.
@@ -39,7 +39,7 @@ Các hướng được sắp theo mức độ cấp thiết, từ sửa các thi
 **Cho luồng Prepare-only.** Chạy kế hoạch trên một Splunk thật (có thể trong container) và đưa kết quả thật qua `verify`; nhờ chuyên gia chấm chất lượng truy vấn; để `verify` đọc đủ các hành động điểm dừng thay vì chỉ `escalate`; thêm đếm sự kiện thay cho đếm dòng; mở rộng sang PoC không có CVE (bài viết, quy tắc Sigma); mở rộng từ vựng và kiểm tra bộ phát hiện ngôn ngữ trên đầu ra thật nhiều hơn.
 
 **Dài hạn (mở rộng phạm vi).**
-10. Hỗ trợ hai loại săn còn lại của PEAK: baseline (dùng `describe_data` làm nền) và M-ATH; vòng lặp của harness là chung, cần bổ sung bước và tool riêng. Thêm cổng duyệt chặn trước khi chuyển IR và sinh sản phẩm của pha Act (detection, backlog, gaps) từ kết luận của agent.
+10. Hai loại săn còn lại của PEAK đã có bộ bước riêng trong `harness/peak.py` (`baseline`, `math`); việc tiếp theo là chạy thật cả ba loại bằng LLM và đo, đồng thời biến cổng duyệt thành điểm dừng chặn thật (nay đã có `--stop-after` và `--resume`).
 11. Vòng phản hồi: kết quả quyết định của người săn (chấp nhận, bác bỏ khuyến nghị) được ghi lại và dùng để cải thiện luật và lời nhắc.
 12. Tích hợp với hệ thống quản lý sự cố (ticket) để gói `ir/` được chuyển tự động sau khi người săn xác nhận.
 13. Đánh giá với người dùng thật: nhờ các nhà phân tích săn mối đe dọa dùng hệ thống trên các giả thuyết của họ và đo mức hữu ích của khuyến nghị, một điều đồ án này chưa làm được.

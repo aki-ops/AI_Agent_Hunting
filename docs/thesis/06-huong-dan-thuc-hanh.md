@@ -277,6 +277,11 @@ Lệnh này dùng CSDL cục bộ (mục 6.3) và một LLM trong `.env` (mục 
 python main.py agent --task "was host imreallynotbatman.com attacked on 2016-08-10?" --redact --max-steps 6
 python main.py agent --tasks-file eval/batch-demo.jsonl --redact --max-steps 4 --token-budget 15000
 python scripts/eval_agent.py                     # bộ 11 task có đáp án -> artifacts/eval/<giờ>/report.md
+
+# chạy theo quy trình PEAK, dừng sau pha Execute để người duyệt
+python main.py agent --peak --hunt-type hypothesis --task "is ws01 exfiltrating over DNS?" --stop-after act
+python main.py agent --peak --hunt-type baseline --task "baseline dns 7 days" --skip identify_relationships
+python main.py agent --peak --hunt-type hypothesis --task "..." --out artifacts/agent/run1 --resume
 ```
 
 | Cờ | Mặc định | Tác dụng |
@@ -287,6 +292,10 @@ python scripts/eval_agent.py                     # bộ 11 task có đáp án ->
 | `--tool-timeout`, `--deadline` | 60, 0 | hạn mỗi tool (giây) và hạn cả task (giây) |
 | `--redact`, `--redact-domains` | tắt | che host/user/IP/email/MAC; thêm cột `domain` khi cần |
 | `--reviewer`, `--decision`, `--decision-note` | trống | người duyệt ghi quyết định vào `human_review` |
-| `--resume` | tắt | tiếp tục lượt đã dừng (đọc `state.json`) |
+| `--resume` | tắt | tiếp tục lượt đã dừng (đọc `state.json`/`peak_state.json`) |
+| `--peak` | tắt | chạy quy trình PEAK (Prepare → Execute → Act), mỗi bước một lượt có trần và một artifact theo schema |
+| `--hunt-type` | `hypothesis` | `hypothesis`, `baseline`, `math` (M-ATH); mỗi loại có bộ bước riêng |
+| `--stop-after` | (không) | dừng trước một pha hoặc một bước để người duyệt; `--resume` chạy tiếp |
+| `--skip` | (không) | bỏ bước tuỳ chọn |
 
 Kết quả ở `artifacts/agent/<giờ>/`: `transcript.md` và `result.json` (có `run_id`, `evidence`, `grounding`, `human_review`). Mã thoát: `0` có `final`, `6` hết bước/ngân sách/hạn, `2` thiếu CSDL, `3` không dựng được LLM, `4` model không trả lời hợp lệ sau số lần sửa. Đọc transcript như một người duyệt: câu trả lời có `evidence` trỏ về `obs_id` nào, và những dòng `numbers_unverified` có đáng kiểm tay không.

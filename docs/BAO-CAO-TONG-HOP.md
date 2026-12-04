@@ -2,7 +2,7 @@
 
 - **Trạng thái:** báo cáo hợp nhất (thay cho các bản rời trước đây)
 - **Nhánh:** `huy` · **Ngày:** 2026-12-04
-- **Kiểm thử tại thời điểm viết:** `pytest tests -q` → **346 passed** (17 tệp), `ruff check` sạch
+- **Kiểm thử tại thời điểm viết:** `pytest tests -q` → **359 passed** (18 tệp), `ruff check` sạch
 - **Tài liệu liên quan:** [`HUONG-DAN-SU-DUNG.md`](HUONG-DAN-SU-DUNG.md) (cách chạy), [`LUONG-HOAT-DONG.md`](LUONG-HOAT-DONG.md) (luồng + vị trí mã)
 
 ## 0. Quy ước trung thực
@@ -225,7 +225,7 @@ Bộ injection chưa chạy thật vì chưa có credit API; nó đang là task 
 | Mức | Nghĩa | Điều kiện kiểm được | Trạng thái |
 |---|---|---|---|
 | **L1 — vòng lặp** | model tự chọn bước tiếp qua tool | có `Harness.run`, sửa lời gọi hỏng, chặn gọi trùng, chặn số bước | **Đạt** |
-| **L2 — được dự án dùng** | có lệnh, có tool thật, có bằng chứng | `main.py agent` sinh transcript + trace, chạy trên CDB thật | **Đạt** (2026-11-23) |
+| **L2 — được dự án dùng** | có lệnh, có tool thật, có bằng chứng | `main.py agent` sinh transcript + trace, chạy trên CDB thật; `--peak` chạy đủ 3 pha | **Đạt** (2026-12-04) |
 | **L3 — harness vận hành được** | chịu lỗi, có trần, tái lập, đo được, có người duyệt | xem 7.2, dòng 1–15 | **Đạt** |
 | **L4 — điều phối** | nhiều task, nhiều tool/bước, chạy hàng loạt | xem 7.2, dòng 8, 16 và 21 | **Đạt** |
 | **L5 — tin cậy trên dữ liệu không tin cậy** | tool chỉ đọc được ép ở tầng DB; quan sát là dữ liệu không tin cậy; kết luận phải trích dẫn quan sát thật; có trần thời gian toàn task và `run_id` | `CdbAdapter(read_only=True)` + authorizer; `wrap_observation`; `check_grounding`; `--deadline`; `Harness.run_id`; test trong `test_harness.py` / `test_agent_and_conventions.py` | **Đạt** (2026-12-04) |
@@ -274,6 +274,8 @@ Thang này đo **harness**, không đo năng lực săn tìm mối đe dọa; d�
 | 20 | Quan sát là dữ liệu không tin cậy | Đủ | `wrap_observation` escape tag giả; `SYSTEM` qua `system=`; test injection trong `test_harness.py`; bộ task + CDB injection sẵn sàng | bộ injection chưa chạy live vì hết credit |
 | 21 | Trần thời gian cả task + định danh lượt chạy | Đủ | `--deadline` → `stopped=deadline`; `Harness.run_id` vào trace, `result.json`, `state.json` | deadline chỉ kiểm trước mỗi bước, không cắt giữa lời gọi LLM/tool |
 | 22 | Đếm chính xác theo nhóm | Đủ | `CdbAdapter.count_events` + tool `count_events`: `COUNT(*)`, `GROUP BY` một cột trong allowlist, `LIMIT` ≤ 50, trả `truncated`; dùng chung guard `where` với `select_rows` | chỉ nhóm theo cột ít giá trị; chưa có time-bucket tự động |
+| 23 | Quy trình PEAK trong agent | Đủ | `harness/peak.py`: `Phase`/`PeakStep` 26 bước, 3 hunt type (`hypothesis`/`baseline`/`math`) có bộ bước riêng, `StepSpec` schema từng bước, `validate_artifact`, gate, `--stop-after` + `--resume`; 13 test trong `test_peak_harness.py` | mới kiểm bằng LLM kịch bản, chưa chạy thật 3 loại săn với model |
+| 24 | Deliverable pha Act | Đủ | `PeakResult.deliverables` + `agent_cli._write_peak`: `act/hunt_document.md`, `act/detections.json`, `act/backlog.json`, `act/gaps.json`, `act/escalation.json` | detection là DRAFT, chưa chạy trên Splunk |
 
 ### 7.3. Đã xong trong đợt này
 
@@ -306,11 +308,11 @@ Các mã H1–H9 đã đóng trong đợt trước (commit ghi ở 7.3). Bảng 
 | R3 | Sinh artifact pha Act của PEAK (detection/backlog/gaps) từ kết luận `final` | `agent` hiện chỉ ra câu trả lời + `evidence`, chưa ra sản phẩm bàn giao | `final` có thể kèm `detections[]`/`backlog[]`, ghi ra `act/` và kiểm bằng schema | 2–3 ngày |
 | R4 | Mở redaction sang free text (`cmdline`, `file_path`, URL) hoặc chế độ `--redact-strict` | nay chỉ che giá trị đã học + IPv4/IPv6/email/MAC; chuỗi tự do vẫn lọt | test: một `cmdline` chứa path nội bộ không học được cũng bị thay token | 1 ngày |
 | R5 | Siết grounding: `quote` tối thiểu (ví dụ ≥ 8 ký tự) và kiểm số **có ngữ cảnh** | `quote: "1"` hiện vẫn qua; số chỉ được cảnh báo | test âm: quote quá ngắn bị từ chối; `numbers_unverified` có test riêng | nửa ngày |
-| R6 | Thêm nguồn cho bảng baseline/M-ATH (bước PEAK khác nhau) | hiện một vòng lặp chung cho cả ba loại săn | thêm được một bước mới mà không sửa `Harness` | 2 ngày |
+| R6 | Chạy thật 3 loại săn bằng LLM (không chỉ kịch bản) và đo | hiện `peak.py` mới được kiểm bằng LLM kịch bản; chưa có số liệu token/bước cho `baseline` và `math` | mỗi loại có một report riêng ghi `run_id`, số bước, token, artifact thiếu | 1 ngày (cần credit API) |
 
 ### 7.5. Điều kiện tuyên bố "harness hoàn chỉnh"
 
-Đủ 9 dòng này thì mới gọi là xong. **Trạng thái: 9/9 đạt** (nghiệm thu ghi trong ngoặc):
+Đủ 10 dòng này thì mới gọi là xong. **Trạng thái: 10/10 đạt** (nghiệm thu ghi trong ngoặc):
 
 - [x] Một lệnh trả lời một câu hỏi, có ≥1 lời gọi tool, có `final` ở ≥ 80% lượt chạy. (11/11 baseline 2026-12-01; chưa chạy lại sau grounding vì hết credit API)
 - [x] Mỗi lượt có trần token và trần thời gian **thực thi**. (`--token-budget`; `--tool-timeout` chặn từng tool)
@@ -321,6 +323,7 @@ Các mã H1–H9 đã đóng trong đợt trước (commit ghi ở 7.3). Bảng 
 - [x] Có bộ đánh giá hành vi, số liệu trong báo cáo. (`scripts/eval_agent.py`, mục 4.7)
 - [x] Không có hằng số riêng của khách hàng trong `harness/`. (tool nằm ở `tools.py`; `families.yaml` cho phần lập kế hoạch)
 - [x] Dữ liệu quan sát là untrusted, tool chỉ đọc ở tầng DB, `final` phải trích dẫn quan sát, có deadline toàn task + `run_id`. (`wrap_observation`, `set_authorizer`, `check_grounding`, `--deadline`, `Harness.run_id`; test tương ứng)
+- [x] Agent đi theo **quy trình PEAK**, không chỉ một vòng tự do: 3 pha, 3 hunt type, artifact theo schema, cổng duyệt, dừng/tiếp giữa các bước, và deliverable của pha Act. (`harness/peak.py`, `--peak/--hunt-type/--stop-after/--skip`, `act/`; `test_peak_harness.py`)
 
 ### 7.6. Chỉ số riêng cho harness (đọc từ trace và bộ đánh giá)
 

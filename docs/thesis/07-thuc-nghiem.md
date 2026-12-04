@@ -177,7 +177,7 @@ Cache bỏ bước tốn nhất (hai phần PEAK) và cho đúng cùng bảng AB
 
 ## 7.6. Kiểm thử đơn vị và tính hồi quy
 
-Bộ kiểm thử có 346 bài trên 17 tệp, tất cả đạt; `ruff` không báo lỗi. Tám bài kiểm thử Splunk thật đã đi cùng adapter, chỉ còn ở commit `4dace56`. Hai nhóm bài có ý nghĩa cho luận văn.
+Bộ kiểm thử có 359 bài trên 18 tệp, tất cả đạt; `ruff` không báo lỗi. Tám bài kiểm thử Splunk thật đã đi cùng adapter, chỉ còn ở commit `4dace56`. Hai nhóm bài có ý nghĩa cho luận văn.
 
 - **Bất biến kiến trúc được khoá bằng kiểm thử:** chuỗi một phần không escalate; judge dưới ngưỡng không đổi luật; kết quả rỗng khi thiếu nguồn cho `COLLECT_DATA_THEN_RERUN`; advisor lỗi không đổi `disposition`; khoá API không có trong cấu hình.
 - **Bài hồi quy cho lỗi thật:** `EQUALS` không khớp `splunk-powershell.exe`; `EXISTS` rỗng không khớp; `retry_async` thành công sau lỗi thoáng qua và ném lại lỗi dai dẳng; CLI chạy được khi không có `.env`; phạm vi host rỗng được ghi nhận và chạy lại không lọc host (cả nhánh không hit và nhánh có hit ở host khác); báo cáo ghi `hiển thị / tổng`; `MATCHES` với regex thật tìm được; `EXISTS` không bị che bởi giới hạn quét.
@@ -264,7 +264,7 @@ Vòng `verify` được thử với `ResultBundle` do tác giả dựng tay (nê
 
 ### 7.10.5. Phiên bản 0.4: độc lập mô hình, quy trình và gắn truy vấn
 
-Các phép thử sau chạy bằng 346 kiểm thử tự động và các lần chạy thật trên CVE-2021-44228.
+Các phép thử sau chạy bằng 359 kiểm thử tự động và các lần chạy thật trên CVE-2021-44228.
 
 - **Độc lập mô hình (đã đo ở mức không có LLM).** Với Log4Shell, ba cấu hình cho cùng `core_digest` `ab80eec6…` và cùng `plan_digest`: `--offline`, LLM lỗi xác thực (khoá hết hạn, HTTP 401), và ba mô hình miễn phí bị từ chối (HTTP 404 hết công suất). Trong kiểm thử tự động, năm cấu hình giả lập (mô hình mạnh, yếu, nói lan man, sập, không mô hình) cho phần lõi giống hệt và cùng quyết định `verify` trên cùng kết quả thực thi.
 - **Gắn truy vấn.** `bind` bị thử với `index=*`, `_internal`, thiếu ánh xạ cho một nguồn, cửa sổ 200 ngày và cửa sổ trong tương lai; cả năm trường hợp đều bị từ chối và không ghi file. Một lần gắn hợp lệ cho 12 truy vấn với mốc thời gian dạng epoch tuyệt đối.
@@ -289,5 +289,7 @@ Các phép thử sau chạy bằng 346 kiểm thử tự động và các lần 
 | Bước trung bình | 3,09 |
 | Token trung bình / task | 4.982 |
 | Tổng token | 54.806 |
+
+**Quy trình PEAK ba loại săn.** `harness/peak.py` hiện thực ba bộ bước của PEAK và đã chạy hết chuỗi bằng LLM kịch bản: bước nào cũng sinh artifact đúng schema, artifact sai bị gửi lại sửa, bước hỏng ghi `errors` và cuộc săn đi tiếp, `--stop-after` dừng ở pha Act rồi `--resume` chạy tiếp từ đúng bước, và pha Act ghi ra `act/hunt_document.md`, `act/detections.json`, `act/backlog.json`. Đây là 13 bài trong `test_peak_harness.py`. **Chưa chạy cả ba loại với LLM thật**, nên chưa có số token hay số bước cho `baseline` và `math`.
 
 **Giới hạn phải nói.** Bảng trên là baseline ngày 2026-12-01, đo **trước** khi bật grounding mặc định và trước khi mở CSDL chỉ đọc; lần chạy lại ngày 2026-12-04 dừng ở bước 0 vì endpoint trả `402` (hết credit), nên chưa có số liệu của mã hiện tại. Bộ injection chưa chạy live, đang là task sẵn sàng chứ chưa phải bằng chứng. Bộ chấm kiểm sự kiện, không kiểm văn phong; đổi model hoặc đổi dữ liệu phải chạy lại. Các kiểm thử cơ chế (vòng lặp, timeout, chỉ đọc, grounding, injection) thì đã có và đều đạt.

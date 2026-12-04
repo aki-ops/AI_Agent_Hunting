@@ -262,6 +262,14 @@ Kết luận `final` phải kèm `evidence`: mỗi mục là một cặp `obs_id
 
 Đầu ra của tool là dữ liệu do kẻ tấn công có thể kiểm soát, nên mỗi quan sát được bọc trong thẻ `<untrusted_observation>` với thẻ giả bên trong bị escape, và system prompt đi qua tham số `system=` riêng thay vì bị nối vào user prompt. Với LLM từ xa, `--redact` thay host, user, IP, email và MAC bằng token ổn định trước khi gửi rồi khôi phục trong báo cáo; `--redact-domains` che thêm cột `domain`. Giới hạn được nói rõ: chuỗi tự do như dòng lệnh hay đường dẫn chưa học vẫn có thể lọt.
 
-### 4.10.7. Người trong vòng lặp và mức hoàn chỉnh
+### 4.10.7. Quy trình PEAK đặt trên harness
+
+Một vòng lặp tự do chỉ trả lời câu hỏi; PEAK đòi một chuỗi bước có đầu ra kiểm được. Hai thứ được tách: `loop.py` là động cơ (một lượt hỏi–tool–trả lời), `peak.py` là quy trình. Mỗi bước PEAK là **một** lượt harness có trần riêng, nên một bước không thể ngốn cả cuộc săn; kết quả của bước là một **artifact** đúng schema (`StepSpec.fields`), không phải free text. Artifact sai hợp đồng được gửi lại sửa một lần; vẫn sai thì ghi vào `errors` và cuộc săn đi tiếp, để một bước hỏng không xoá sạch các bước còn lại.
+
+Ba loại săn của PEAK có bộ bước khác nhau: giả thuyết (chọn chủ đề → giả thuyết → phạm vi → kế hoạch → lấy dữ liệu → phân tích → tinh chỉnh → escalate), đường cơ sở (chọn nguồn → từ điển dữ liệu → phân phối → ngoại lệ → lỗ hổng → quan hệ) và M-ATH (chọn bộ dữ liệu → thuật toán → mô hình → áp dụng → phân tích). Phần Act dùng chung: lưu vết, tài liệu săn, detection, backlog, thông báo. Kiến thức của PEAK không là pha thứ tư mà là thứ mỗi bước vừa đọc (artifact của các bước trước được đưa vào lời nhắc) vừa viết (artifact chính là biên bản cuộc săn).
+
+Cổng duyệt nằm giữa các bước, không phải sau khi xong: bước có `gated=True` mang `_meta.review.required` trong artifact, và `--stop-after` cho phép dừng trước một pha hoặc một bước, ghi trạng thái, rồi `--resume` chạy tiếp từ đúng chỗ. Đây là điểm khác biệt so với bản trước, khi người duyệt chỉ ghi ý kiến **sau** khi agent đã kết luận.
+
+### 4.10.8. Người trong vòng lặp và mức hoàn chỉnh
 
 Mỗi lượt chạy ghi `run_id`, transcript và trace; người đọc ghi quyết định của mình vào `human_review` (`--reviewer`, `--decision`). Để tránh tuyên bố hoàn chỉnh theo cảm giác, báo cáo dùng năm mức kiểm được: L1 vòng lặp, L2 được dự án dùng, L3 vận hành được (chịu lỗi, có trần, tái lập, đo được, có người duyệt), L4 điều phối (nhiều task, nhiều tool, chạy hàng loạt), L5 tin cậy trên dữ liệu không tin cậy (ba tầng chỉ đọc, quan sát untrusted, grounding, deadline và `run_id`). Cả năm mức đạt ở mức cơ chế, có kiểm thử; phần đánh giá chất lượng săn còn là việc tiếp theo.

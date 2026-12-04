@@ -96,7 +96,7 @@ PoC/CVE công khai ─► gather ─┬─► CORE (mã, tất định) ──�
 
 **Kiểm tra quy trình trên nhiều PoC.** `python main.py check --plan plan.json --fuzz 300` kiểm 20 quy tắc (14 cho kế hoạch, 6 cho `verify` bằng 300 bộ kết quả ngẫu nhiên); 4 PoC đều đạt 20/20 sau khi sửa các lỗi tìm được. Định nghĩa "quy trình đạt chuẩn", cách từ PoC ra kế hoạch (có tách chuỗi tấn công không), cách lấy chỉ mục Splunk và số token mỗi lượt (khoảng 14–17 nghìn khi bỏ PEAK, khoảng 104 nghìn khi có PEAK, 0 cho `bind`/`verify`/`check`): [`docs/BAO-CAO-TONG-HOP.md`](docs/BAO-CAO-TONG-HOP.md).
 
-Kiểm thử: 346 test pass. Kế hoạch bằng `--offline` (không LLM) chạy được toàn bộ; xem [`docs/HUONG-DAN-SU-DUNG.md`](docs/HUONG-DAN-SU-DUNG.md).
+Kiểm thử: 359 test pass. Kế hoạch bằng `--offline` (không LLM) chạy được toàn bộ; xem [`docs/HUONG-DAN-SU-DUNG.md`](docs/HUONG-DAN-SU-DUNG.md).
 
 ## Cài đặt (Python ≥ 3.12)
 
@@ -151,6 +151,9 @@ python main.py agent --task "was host X attacked on 2016-08-10?" --redact --max-
 # -> artifacts/agent/<thời gian>/transcript.md + result.json, trace ở artifacts/traces/agent.jsonl
 # --redact-domains: che thêm tên miền (chỉ dùng khi tên miền là dữ liệu nhạy cảm)
 
+python main.py agent --peak --hunt-type hypothesis --task "is ws01 exfiltrating over DNS?" --stop-after act
+# -> quy trình PEAK từng bước: result.json (artifacts/errors/deliverables) + act/hunt_document.md, act/detections.json
+
 python main.py agent --tasks-file eval/batch-demo.jsonl   # chạy hàng loạt, sinh summary.md + mỗi task một thư mục
 
 python scripts/eval_agent.py            # bộ 11 task; grounding bật mặc định (--no-grounding để tắt, không khuyến nghị)
@@ -203,7 +206,7 @@ ruff check .
 | `docs/` (3 tệp) | `BAO-CAO-TONG-HOP.md` (báo cáo + kế hoạch), `HUONG-DAN-SU-DUNG.md` (cách chạy), `LUONG-HOAT-DONG.md` (luồng + vị trí mã) |
 | `src/hunting/intel/`, `src/hunting/plan/`, `plan_cli.py` | hướng Prepare-only: tình báo công khai → `HuntPlan` → `verify` (xem `docs/LUONG-HOAT-DONG.md`) |
 | `configs/families.yaml` | họ sản phẩm → tiến trình cha, để một site tự sửa/tự thêm mà không đọc mã (tuỳ chọn; thiếu tệp vẫn chạy) |
-| `src/hunting/harness/` | **harness nền**: vòng lặp có chặn `LLM → JSON một bước → tool → quan sát → tiếp`, sửa lời gọi hỏng, chặn gọi trùng, transcript + trace. Không chứa tool nghiệp vụ nào — người dùng tự truyền `Tool` vào |
+| `src/hunting/harness/` | **harness nền**: `loop.py` là vòng lặp có chặn `LLM → JSON một bước → tool → quan sát → tiếp`, sửa lời gọi hỏng, chặn gọi trùng, transcript + trace, không chứa tool nghiệp vụ. `peak.py` thêm **quy trình PEAK**: Phase/Step, 3 hunt type, schema artifact từng bước, cổng duyệt, `--stop-after`/`--resume` |
 | `src/hunting/agent_cli.py`, `src/hunting/tools.py`, `src/hunting/redact.py` | lệnh `main.py agent`: harness + ba tool chỉ đọc trên CDB (`describe_data`, `query_events`, `count_events`); `redact.py` che host/user/IP/email/MAC trước khi gửi LLM (thêm `domain` với `--redact-domains`) |
 | `src/hunting/plan/conventions.py` | một nguồn từ vựng (nguồn dữ liệu, loại dấu vết, mức ý nghĩa, câu hỏi cổng người), suy ra từ `schema.py` |
 | `src/hunting/eval/`, `eval/agent-tasks.jsonl`, `eval/injection-tasks.jsonl`, `scripts/eval_agent.py` | bộ đánh giá hành vi của agent (11 task + bộ injection, có đối chứng âm) |

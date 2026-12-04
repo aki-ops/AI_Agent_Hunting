@@ -103,7 +103,21 @@ flowchart TD
 | 11 | Người duyệt ghi quyết định | `agent_cli.py::main` → `human_review` trong `result.json` |
 | 12 | Lưu/tiếp tục lượt chạy | `harness/loop.py::Harness._load_state`, `_save_state`; CLI: `--resume`, `agent_cli.py::_finished_row` |
 
-Mức hoàn chỉnh của luồng này và các việc còn lại: xem `BAO-CAO-TONG-HOP.md` mục 7 (5 mức L1–L5, ma trận năng lực 22 dòng, việc còn lại ở 7.4, điều kiện tuyên bố xong ở 7.5).
+### 4.1. Luồng C khi bật `--peak` (quy trình PEAK)
+
+| # | Bước | Mã |
+|---|---|---|
+| 1 | Chọn loại săn, dựng danh sách bước | `harness/peak.py::parse_hunt_type`, `plan_for` (`_PLANS`) |
+| 2 | Nạp trạng thái đã dừng (nếu `--resume`) | `peak.py::PeakHarness._load` (khoá theo `hunt_type`) |
+| 3 | Ghép system cho từng bước (pha, bước, field, tool cho phép) | `peak.py::PeakHarness._system`, `_task` |
+| 4 | Chạy **một** bước bằng harness nền | `peak.py::PeakHarness._run_step` → `harness/loop.py::Harness.run` |
+| 5 | Kiểm artifact theo schema của bước | `peak.py::validate_artifact` (field bắt buộc, enum `verdict`, list) |
+| 6 | Cổng duyệt + `--stop-after` | `peak.py::PeakHarness.run` (`approve`, `stop_before`), `_save` |
+| 7 | Sinh deliverable pha Act | `peak.py::PeakResult.deliverables` → `agent_cli.py::_write_peak` (`act/`) |
+
+Mỗi bước là **một** lượt harness có trần riêng (`max_steps_per_step`) nên một bước không thể ngốn cả cuộc săn; artifact sai thì gửi lại sửa một lần, vẫn sai thì ghi `errors` và đi tiếp.
+
+Mức hoàn chỉnh của luồng này và các việc còn lại: xem `BAO-CAO-TONG-HOP.md` mục 7 (5 mức L1–L5, ma trận năng lực 24 dòng, việc còn lại ở 7.4, điều kiện tuyên bố xong ở 7.5).
 
 **Hình 2. Luồng C.**
 
@@ -153,7 +167,7 @@ flowchart TD
 | `src/hunting/plan_cli.py` | CLI Prepare-only (`_plan`, `_bind`, `_verify`, `_check`) |
 | `src/hunting/intel/` | `http.py` (tải an toàn), `sources.py` (NVD/GitHub), `extract.py` (dấu vết), `gather.py` (thu + digest), `models.py` |
 | `src/hunting/plan/` | `core.py` (lõi), `build.py` (ghép + LLM), `safety.py` (kiểm SPL), `verify.py` (quyết định), `runbook.py`, `conformance.py`, `digest.py`, `render.py` (bind), `files.py` (ghi), `language.py`, `schema.py` (hợp đồng), `catalog.py` (nguồn/placeholder), `conventions.py` (**một nguồn từ vựng**) |
-| `src/hunting/harness/` | `loop.py` (Tool, ToolRegistry, Harness) |
+| `src/hunting/harness/` | `loop.py` (Tool, ToolRegistry, Harness, compact, wrap_observation, check_grounding); `peak.py` (Phase/PeakStep, `StepSpec`, `plan_for`, `PeakHarness`, `PeakResult`) |
 | `src/hunting/tools.py` | tool đọc CDB: `describe_data`, `query_events`, `count_events` |
 | `src/hunting/eval/` | bộ đánh giá hành vi: `load_tasks`, `score`, `run_tasks`, `summarise`, `render_md`; ngoài khớp chuỗi còn kiểm `must_observe`/`must_call`/`must_filter`/`must_not_contain`/`must_not_start_with`/`require_grounding`; runner ở `scripts/eval_agent.py`, task ở `eval/agent-tasks.jsonl` và `eval/injection-tasks.jsonl` |
 | `src/hunting/agent_cli.py` | lệnh `agent`: harness + tool + transcript |
@@ -171,7 +185,7 @@ flowchart TD
 | `results/` | kết quả đã kiểm chứng, đưa vào báo cáo |
 | `artifacts/` | đầu ra chạy (git-ignored): `plans/`, `runs/`, `.cache/intel`, `.cache/llm`, `traces/` |
 | `data/` | SQLite lớn (git-ignored) |
-| `tests/unit/` | 346 test (17 tệp); xem bảng nhóm test trong `HUONG-DAN-SU-DUNG.md` |
+| `tests/unit/` | 359 test (18 tệp); xem bảng nhóm test trong `HUONG-DAN-SU-DUNG.md` |
 | `docs/thesis/` | luận văn (chương md + script dựng docx/pdf) |
 
 ## 8. Muốn sửa X thì vào đâu

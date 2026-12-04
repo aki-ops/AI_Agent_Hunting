@@ -165,7 +165,7 @@ Mô-đun `report.py` dựng báo cáo Markdown bằng tiếng Việt với các 
 
 ## 5.9. Kiểm thử
 
-Bộ kiểm thử gồm 346 bài trên 17 tệp, tất cả chạy được và đều đạt (sau khi gỡ adapter Splunk không còn bài nào bị bỏ qua); mã kiểm tra tĩnh `ruff` không báo lỗi. Các bài của pipeline PoC (`tests/unit/test_pipeline.py`, `tests/unit/test_scope_and_caps.py` và `tests/unit/test_llm_ops.py`) kiểm tra:
+Bộ kiểm thử gồm 359 bài trên 18 tệp, tất cả chạy được và đều đạt (sau khi gỡ adapter Splunk không còn bài nào bị bỏ qua); mã kiểm tra tĩnh `ruff` không báo lỗi. Các bài của pipeline PoC (`tests/unit/test_pipeline.py`, `tests/unit/test_scope_and_caps.py` và `tests/unit/test_llm_ops.py`) kiểm tra:
 
 - **Luật khuyến nghị:** 11 tổ hợp tham số (bằng chứng × judge) ứng với bảng luật; chuỗi một phần không escalate dù judge tin cậy cao; trần độ tin cậy khi chưa có bước kiểm tra kết quả và mở trần khi có.
 - **Rỗng không thành sạch:** thiếu nguồn cho `COLLECT_DATA_THEN_RERUN` với câu cảnh báo.
@@ -222,3 +222,9 @@ Lớp nối với dự án gồm `tools.py` (ba tool chỉ đọc: `describe_dat
 - **Grounding có vòng sửa.** `check_grounding` trả về danh sách bằng chứng đã chuẩn hoá, một báo cáo và một câu phản hồi khi sai; harness dùng câu đó làm `complaint` cho lần gọi kế tiếp, nên model sửa được ngay trong cùng lượt chạy thay vì hỏng cả lượt.
 - **Hai chỗ chưa kín.** Hạn toàn task chỉ được kiểm **giữa các bước**, không cắt ngang một lời gọi LLM hay một tool; redaction chỉ che giá trị đã học cùng các mẫu IPv4/IPv6/email/MAC, nên một chuỗi tự do chưa học vẫn có thể rời máy.
 - **Kiểm thử tương ứng.** 54 bài trong `test_harness.py` (vòng lặp, sửa lời gọi, nén, timeout, budget, resume, `system=`, injection, grounding) và 33 bài trong `test_agent_and_conventions.py` (tool, chỉ đọc ở tầng DB, `--redact` qua `select_rows`, lệnh `agent`, cột quảng cáo khớp cột trả về).
+
+### 5.11.3. Quy trình PEAK (`harness/peak.py`)
+
+`peak.py` khoảng 500 dòng, gồm ba phần. Phần dữ liệu: `Phase` (prepare/execute/act), `PeakStep` (26 tên bước theo PEAK), `StepSpec` (bước, pha, lời dặn, các field bắt buộc kèm hàm kiểm, `optional`, `tools`, `max_steps`, `gated`) và `_PLANS` — ba bộ bước cho `hypothesis`, `baseline`, `math`, dùng chung các bước trọng yếu (`_scope`, `_plan`, `_gather`, `_analyze`, `_escalate`, `_act_steps`). Phần kiểm: `validate_artifact` trả danh sách lỗi theo từng field (thiếu field, sai kiểu, `verdict` ngoài bốn giá trị), và `parse_hunt_type`. Phần chạy: `PeakHarness` giữ con trỏ bước, nạp/ghi trạng thái theo `hunt_type`, và với mỗi bước dựng system riêng (``PEAK STEP: <tên>``), chạy một `Harness` có trần, đọc `artifact` từ phản hồi cuối, kiểm schema, rồi ghi vào `PeakResult`. `PeakResult.deliverables` rút ra năm sản phẩm bàn giao; `agent_cli._write_peak` ghi chúng xuống `act/`.
+
+Hai quyết định cài đặt đáng nói. Thứ nhất, artifact nằm ở khoá thứ tư của cùng một object JSON (`{"thought", "final", "artifact"}`), nên không phải đổi hợp đồng của vòng lặp và grounding vẫn kiểm được `evidence` của bước có tool. Thứ hai, dừng giữa các bước được lưu bằng con trỏ (`cursor`) chứ không chạy lại từ đầu, nên một cuộc săn 12 bước có thể duyệt ở ba chỗ mà không tốn lại token. 13 bài kiểm thử trong `test_peak_harness.py` phủ: đi hết chuỗi bước và sinh deliverable, loại săn baseline dùng bộ bước riêng, artifact sai được gửi lại, bước hỏng không dừng cuộc săn, `--stop-after` + resume, skip bước tuỳ chọn, thiếu tool là lỗi cấu hình, và lệnh `agent --peak` ghi `act/`.

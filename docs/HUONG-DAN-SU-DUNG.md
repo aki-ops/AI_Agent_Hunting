@@ -15,7 +15,7 @@ cp .env.example .env              # rồi điền LLM_ENDPOINT, LLM_API_KEY, LLM
 Kiểm tra môi trường:
 
 ```bash
-.venv\Scripts\python.exe -m pytest tests -q     # kỳ vọng: 346 passed
+.venv\Scripts\python.exe -m pytest tests -q     # kỳ vọng: 359 passed
 .venv\Scripts\python.exe -m ruff check .
 ```
 
@@ -137,6 +137,10 @@ Kỳ vọng: `20 rules, 0 FAIL`. WARN là ghi chú chất lượng, không phả
 | `--decision`, `--decision-note` | (trống) | `accepted` / `rejected` / `needs_more` + lý do của người duyệt |
 | `--tasks-file FILE` | — | chạy hàng loạt: JSONL một `{"id","question"}` mỗi dòng; mỗi task một thư mục con + `summary.md` |
 | `--resume` | tắt | tiếp tục lượt đã dừng trong `--out` (đọc `state.json`); trong batch thì **bỏ qua task đã có `final`** |
+| `--peak` | tắt | chạy theo **quy trình PEAK**: mỗi bước Prepare/Execute/Act là một lượt có trần riêng, sinh artifact đúng schema, có cổng duyệt và deliverable của pha Act |
+| `--hunt-type` | `hypothesis` | loại săn: `hypothesis`, `baseline`, `math` (M-ATH); mỗi loại có bộ bước riêng |
+| `--stop-after PHASE\|STEP` | (không) | dừng **trước** một pha (`prepare`/`execute`/`act`) hoặc một bước; `--resume` chạy tiếp từ chỗ dừng |
+| `--skip STEP` | (không) | bỏ một bước tuỳ chọn (`refine_hypothesis`, `escalate`, `re_add_to_backlog`, ...); lặp lại được |
 | `--max-tools-per-step` | 4 | số lời gọi tool trong một bước; model gửi `{"tools": [...]}` |
 | `--redact` | tắt | che host/user/IP trước khi gửi model: học host/user phân biệt từ DB ngay trước prompt đầu (thêm ~3s trên CDB 4,4M dòng), rồi học thêm từ mọi dòng tool trả về; mọi IPv4/IPv6, email và MAC đều bị mask, kể cả trong cmdline |
 | `--redact-domains` | tắt | như `--redact` và che thêm cột `domain` (học trước prompt đầu); dùng khi chính tên miền là dữ liệu nhạy cảm, vì che tên miền làm mất tín hiệu săn |
@@ -145,6 +149,19 @@ Kỳ vọng: `20 rules, 0 FAIL`. WARN là ghi chú chất lượng, không phả
 | `--out` | `artifacts/agent/<thời gian>` | nơi ghi `transcript.md` + `result.json` (có `run_id`, `evidence`, `grounding`) |
 
 Ba tool model có thể gọi: `describe_data` (loại sự kiện, số dòng, khoảng thời gian), `query_events` (`where` kiểu SQL + `limit` ≤ 200) và `count_events` (đếm chính xác, tùy chọn `group_by` một cột ít giá trị như `event_id`, `host`, `domain`). Mọi truy vấn chỉ đọc: kết nối `mode=ro`, `PRAGMA query_only`, `set_authorizer` chỉ cho bảng `events`; câu lệnh thứ hai, `UNION`/`INTERSECT`/`EXCEPT` và hàm ngoài danh sách bị chặn; `limit` bị kẹp; `group_by` chỉ nhận cột trong danh sách cho phép.
+
+### 7.1b. Chạy theo quy trình PEAK (`--peak`)
+
+```bash
+.venv\Scripts\python.exe main.py agent --peak --hunt-type hypothesis \
+    --task "is ws01 exfiltrating over DNS?" --stop-after act
+# -> artifacts/agent/<giờ>/transcript.md, result.json, act/hunt_document.md, act/detections.json
+.venv\Scripts\python.exe main.py agent --peak --hunt-type baseline --task "baseline dns for 7 days"
+```
+
+`--peak` biến một lượt thành chuỗi bước PEAK: `prepare` (chọn chủ đề / giả thuyết / phạm vi / kế hoạch) → `execute` (lấy dữ liệu, phân tích, tinh chỉnh, escalate) → `act` (lưu, tài liệu, detection, backlog, thông báo). Mỗi bước có schema artifact riêng; artifact sai hợp đồng được gửi lại sửa một lần, vẫn sai thì ghi vào `errors` và **cuộc săn vẫn đi tiếp**. Bước có cổng (`generate_hypothesis`, `scope_hunt`, `plan`, `analyze`, `create_detections`, `document_findings`, ...) mang `_meta.review.required = true` để người đọc biết chỗ phải quyết.
+
+Điểm dừng hợp lệ: `complete` (hết các bước), `paused` (dừng ở `--stop-after`), `llm_error`. `result.json` có `artifacts`, `reviews`, `errors`, `deliverables`; `act/` giữ tài liệu săn và detection dạng JSON.
 
 Kỳ vọng của một lượt tốt: model xem dữ liệu → query → **đổi cách lọc khi rỗng** → trả lời kèm `evidence` (`obs_id` + `quote` nằm trong quan sát). `check_grounding` từ chối `final` không có bằng chứng khi đã có quan sát, hoặc có `quote` bịa; model được gửi lại sửa. Số trong `final` không tìm thấy trong quan sát được ghi vào `grounding.numbers_unverified` và cảnh báo trong transcript, nhưng **không chặn** (số làm tròn hoặc tính ra vẫn có thể đúng). Nếu chạm `max_steps`, `stopped=max_steps` và `answer` là suy nghĩ cuối (chưa phải kết luận). Quan sát tool được bọc trong `<untrusted_observation>` và `SYSTEM` đi qua `system=`, không nhét vào user prompt.
 

@@ -18,7 +18,7 @@ from typing import Any
 
 from hunting.adapters.cdb_adapter import CdbAdapter
 from hunting.console import force_utf8_console
-from hunting.harness import Harness, HarnessError, HarnessResult
+from hunting.harness import Harness, HarnessError, HarnessResult, PeakHarness, PeakResult
 from hunting.llm import METER, LlmUnavailable, TokenBudgetExceeded, build_llm
 from hunting.redact import RedactingAdapter, Redactor
 from hunting.tools import telemetry_tools
@@ -57,6 +57,14 @@ def _parser() -> argparse.ArgumentParser:
                    help="do not require the final answer to cite observations (not recommended)")
     p.add_argument("--deadline", type=float, default=0.0,
                    help="max seconds for the whole task; 0 = no limit [default: 0]")
+    p.add_argument("--peak", action="store_true",
+                   help="walk the PEAK process (Prepare/Execute/Act) instead of one free-form loop")
+    p.add_argument("--hunt-type", default="hypothesis", choices=("hypothesis", "baseline", "math"),
+                   help="which PEAK hunt type to walk [default: hypothesis]")
+    p.add_argument("--stop-after", action="append", default=[], metavar="PHASE|STEP",
+                   help="pause before this phase (prepare/execute/act) or step name; --resume continues")
+    p.add_argument("--skip", action="append", default=[], metavar="STEP",
+                   help="skip an optional PEAK step (repeatable)")
     return p
 
 
@@ -206,6 +214,49 @@ def _summary(rows: list[dict[str, Any]], model: str) -> str:
     return "\n".join(lines)
 
 
+def _peak_transcript(question: str, result: Any, model: str) -> str:
+    lines = [
+        "# PEAK hunt", "",
+        f"- **Question:** {question}", f"- **Hunt type:** `{result.hunt_type}`",
+        f"- **Model:** `{model}`", f"- **Stopped:** `{result.stopped}`", f"- **Turns:** {result.turns}",
+    ]
+    if result.errors:
+        lines += ["", "## Steps without an artifact"]
+        lines += [f"- `{step}`: {'; '.join(problems)}" for step, problems in result.errors.items()]
+    for step, artifact in result.artifacts.items():
+        meta = artifact.get("_meta") or {}
+        body = {key: value for key, value in artifact.items() if key != "_meta"}
+        review = meta.get("review") or {}
+        lines += ["", f"## {meta.get('phase', '?')} / `{step}`"]
+        if review.get("required"):
+            lines.append(f"> gate: a person reviews this artifact (decision: {review.get('decision') or 'pending'})")
+        lines += ["```json", json.dumps(body, ensure_ascii=False, indent=2)[:2000], "```"]
+    deliverables = result.deliverables()
+    if deliverables:
+        lines += ["", "## Deliverables (Act)", *[f"- `{name}`" for name in deliverables]]
+    lines += ["", "> Every artifact above is advisory until a person accepts it; the process is PEAK-shaped.", ""]
+    return "\n".join(lines)
+
+
+def _write_peak(directory: Path, question: str, result: Any, usage: dict[str, Any],
+                review: dict[str, Any]) -> dict[str, Any]:
+    directory.mkdir(parents=True, exist_ok=True)
+    payload = {**result.to_dict(), "llm": usage, "human_review": review}
+    (directory / "transcript.md").write_text(_peak_transcript(question, result, usage["model"]), encoding="utf-8")
+    (directory / "result.json").write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+    deliverables = result.deliverables()
+    if deliverables:
+        act = directory / "act"
+        act.mkdir(exist_ok=True)
+        if "hunt_document" in deliverables:
+            (act / "hunt_document.md").write_text(deliverables["hunt_document"], encoding="utf-8")
+        for name in ("detections", "backlog", "gaps", "escalation"):
+            if name in deliverables:
+                (act / f"{name}.json").write_text(
+                    json.dumps(deliverables[name], indent=2, ensure_ascii=False), encoding="utf-8")
+    return payload
+
+
 def main(argv: list[str] | None = None) -> int:
     force_utf8_console()
     args = _parser().parse_args(argv)
@@ -271,7 +322,38 @@ def main(argv: list[str] | None = None) -> int:
             _write_run(directory, question, result, usage, review)
         return result, usage
 
+    def run_peak_one(directory: Path, question: str) -> tuple[PeakResult, dict[str, Any]]:
+        METER.begin(args.token_budget or None)
+        state = directory / "peak_state.json"
+        if not args.resume and state.exists():
+            state.unlink()
+        peak = PeakHarness(
+            llm, tools, hunt_type=args.hunt_type, max_steps_per_step=args.max_steps,
+            state_file=state, trace_file=args.trace, skipped=args.skip,
+            stop_before=args.stop_after, tool_timeout_s=args.tool_timeout,
+            budget_error=TokenBudgetExceeded,
+        )
+        result = peak.run(question)
+        usage = _usage(args, llm)
+        _write_peak(directory, question, result, usage, review)
+        return result, usage
+
     # --- one task: the original behaviour, unchanged ---------------------------------------
+    if args.peak and not batch:
+        result, usage = run_peak_one(out, args.task)
+        print(f"[+] {result.stopped}: {result.turns} turn(s), {len(result.artifacts)} artifact(s), "
+              f"{usage['calls']} LLM call(s), {usage['tokens']:,} tokens")
+        if result.errors:
+            print(f"[!] steps without an artifact: {', '.join(result.errors)}")
+        print(f"[+] deliverables: {', '.join(result.deliverables()) or '(none yet)'}")
+        print(f"[+] transcript: {out / 'transcript.md'}")
+        if review["reviewer"]:
+            print(f"[+] reviewed by {review['reviewer']}: {review['decision'] or '(no decision recorded)'}")
+        else:
+            print("[i] advisory: each gated artifact needs a person. Record it with "
+                  "--reviewer NAME --decision accepted|rejected|needs_more")
+        return 0 if result.stopped == "complete" else 6
+
     if not batch:
         try:
             result, usage = run_one(out, args.task)
@@ -301,6 +383,13 @@ def main(argv: list[str] | None = None) -> int:
                 rows.append(done)
                 print(f"[=] {task_id}: already finished ({done['stopped']}), skipped")
                 continue
+        if args.peak:
+            result, usage = run_peak_one(directory, question)
+            rows.append({"id": task_id, "stopped": result.stopped, "steps": result.turns,
+                         "tokens": usage["tokens"], "answer": ", ".join(result.deliverables())})
+            print(f"[+] {task_id}: {result.stopped}, {len(result.artifacts)} artifact(s), "
+                  f"{usage['tokens']:,} tokens")
+            continue
         try:
             result, usage = run_one(directory, question)
         except HarnessError as exc:
@@ -315,8 +404,9 @@ def main(argv: list[str] | None = None) -> int:
     (out / "summary.md").write_text(summary, encoding="utf-8")
     (out / "summary.json").write_text(json.dumps({"model": llm.settings.model, "rows": rows}, indent=2,
                                                  ensure_ascii=False), encoding="utf-8")
-    answered = sum(1 for row in rows if row["stopped"] == "final")
-    print(f"[+] batch: {answered}/{len(rows)} ended with a final answer, "
+    done_marker = "complete" if args.peak else "final"
+    answered = sum(1 for row in rows if row["stopped"] == done_marker)
+    print(f"[+] batch: {answered}/{len(rows)} ended with {done_marker}, "
           f"{sum(row['tokens'] for row in rows):,} tokens")
     print(f"[+] summary: {out / 'summary.md'}")
     return 0 if answered == len(rows) else 6
