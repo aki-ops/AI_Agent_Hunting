@@ -62,6 +62,15 @@ def test_thousands_separators_do_not_matter():
     assert score(task, "3,642,895 rows")[0] is True
 
 
+def test_a_number_must_match_as_a_whole_number():
+    """``66`` must not pass because the answer happens to contain ``1,666`` or ``660``."""
+    task = _task(expect=(("66",),))
+    assert score(task, "1,666 rows")[0] is False
+    assert score(task, "660 rows")[0] is False
+    assert score(task, "66 rows")[0] is True
+    assert score(task, "66.")[0] is True  # sentence punctuation is not a digit
+
+
 def test_scoring_is_case_insensitive():
     assert score(_task(expect=(("joomla",),)), "Joomla was hit")[0] is True
 

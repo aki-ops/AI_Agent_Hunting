@@ -5,7 +5,8 @@ This is deliberately *not* a hunting agent yet. It knows nothing about SPL, inde
 * hand the model a small, explicit tool contract (one JSON object per step),
 * validate the call, run it, and feed the observation back,
 * run each tool under a time limit, so one slow tool cannot hold the run,
-* stop on a final answer, on a step cap, on a spent budget, or when the model repeats itself,
+* stop on a final answer, on a step cap, on a spent budget or deadline, and avoid re-running a call that repeats
+  the previous step,
 * keep every step in a transcript and append a trace line per tool call.
 
 The tools are the caller's job, so the same loop serves M-LTH (the model leads the hunt) and any later
@@ -737,7 +738,8 @@ class Harness:
                                  "error": f"{type(exc).__name__}: {str(exc)[:200]}"})
                     stopped = "budget" if spent else "llm_error"
                     self._save_state(task, steps, stopped)
-                    return HarnessResult(answer="", stopped=stopped, steps=steps, run_id=self.run_id)
+                    return HarnessResult(answer="", stopped=stopped, steps=steps,
+                                         trace_path=str(self.trace_file or ""), run_id=self.run_id)
                 step, complaint = self._parse(raw)
                 if step is None:
                     continue

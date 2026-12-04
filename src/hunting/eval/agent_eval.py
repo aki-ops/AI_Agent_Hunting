@@ -90,6 +90,7 @@ def load_tasks(path: str | Path) -> list[Task]:
 
 
 _NUMBER = re.compile(r"[\d,]{2,}")
+_NUMERIC_ALTERNATIVE = re.compile(r"^[\d.]+$")
 
 
 def _normalise(answer: str) -> str:
@@ -98,13 +99,20 @@ def _normalise(answer: str) -> str:
     return _NUMBER.sub(lambda m: m.group(0).replace(",", ""), text)
 
 
+def _contains(text: str, alternative: str) -> bool:
+    """A number must match as a whole number: ``66`` must not pass inside ``1,666``."""
+    if _NUMERIC_ALTERNATIVE.match(alternative):
+        return re.search(r"(?<!\d)" + re.escape(alternative) + r"(?!\d)", text) is not None
+    return alternative in text
+
+
 def score(task: Task, answer: str) -> tuple[bool, list[str]]:
     """-> (passed, reasons for each unmatched group)."""
     text = _normalise(answer)
     failures: list[str] = []
     for group in task.expect:
         alternatives = [alternative.replace(",", "") for alternative in group]
-        if not any(alternative in text for alternative in alternatives):
+        if not any(_contains(text, alternative) for alternative in alternatives):
             failures.append("missing any of: " + ", ".join(group))
     return (not failures), failures
 

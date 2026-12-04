@@ -119,7 +119,9 @@ def _transcript(task: str, result, model: str, error: str = "") -> str:
         if unverified:
             lines.append(f"- **Numbers not found in observations:** {', '.join(unverified)} "
                          "(verify manually; this does not block the answer)")
-    lines += ["", "## Answer", "", result.answer or "_(none)_", "", "## Steps", ""]
+    heading = "## Answer" if result.stopped == "final" else (
+        "## Last thought (not a conclusion: the run stopped before `final`)")
+    lines += ["", heading, "", result.answer or "_(none)_", "", "## Steps", ""]
     if not result.steps:
         lines.append("_(no step was produced)_")
     for step in result.steps:
