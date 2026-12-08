@@ -349,7 +349,8 @@ def main(argv: list[str] | None = None) -> int:
     # --- one task: the original behaviour, unchanged ---------------------------------------
     if args.peak and not batch:
         result, usage = run_peak_one(out, args.task)
-        print(f"[+] {result.stopped}: {result.turns} turn(s), {len(result.artifacts)} artifact(s), "
+        label = result.stopped if result.complete else f"{result.stopped} but incomplete"
+        print(f"[+] {label}: {result.turns} turn(s), {len(result.artifacts)} artifact(s), "
               f"{usage['calls']} LLM call(s), {usage['tokens']:,} tokens")
         if result.errors:
             print(f"[!] steps without an artifact: {', '.join(result.errors)}")
