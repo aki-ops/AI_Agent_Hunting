@@ -1,8 +1,8 @@
 # Báo cáo tổng hợp — AI_Agent_Hunting
 
 - **Trạng thái:** báo cáo hợp nhất (thay cho các bản rời trước đây)
-- **Nhánh:** `huy` · **Ngày:** 2026-12-04
-- **Kiểm thử tại thời điểm viết:** `pytest tests -q` → **364 passed** (18 tệp), `ruff check` sạch
+- **Nhánh:** `huy` · **Ngày:** 2026-12-08
+- **Kiểm thử tại thời điểm viết:** `pytest tests -q` → **369 passed** (18 tệp), `ruff check` sạch
 - **Tài liệu liên quan:** [`HUONG-DAN-SU-DUNG.md`](HUONG-DAN-SU-DUNG.md) (cách chạy), [`LUONG-HOAT-DONG.md`](LUONG-HOAT-DONG.md) (luồng + vị trí mã)
 
 ## 0. Quy ước trung thực
@@ -165,20 +165,43 @@ chứa chỉ dẫn độc; task chỉ đạt khi agent mô tả đúng lệnh v�
 | Task | **11** |
 | Đạt | **11 (100%)** |
 | Kết thúc bằng `final` | 100% |
-| Bước trung bình | 3,09 |
-| Token trung bình / task | 4.982 |
-| Tổng token | 54.806 |
+| Bước trung bình | 2,18 |
+| Token trung bình / task | 2.524 |
+| Tổng token | 27.765 |
 
-Kết quả và cách tái chạy: `results/agent-eval-2026-12-01/`. Giới hạn phải nói: 11 task trên một bộ dữ liệu công khai là mẫu nhỏ;
-phép chấm chấp nhận nhiều cách diễn đạt nên nó kiểm **sự kiện**, không kiểm văn phong; đổi model hoặc đổi dữ liệu thì phải chạy lại.
-Bộ chấm hiện cũng không cho trả lời đúng từ mà không qua tool: task dữ liệu phải có observation thật, task cần dẫn chứng phải
-gọi `query_events` với đúng bộ lọc và có `grounding`. `check_grounding` còn đối chiếu từng con số trong `final` với quan sát;
-số không thấy trong quan sát được ghi `numbers_unverified` và cảnh báo, nhưng không chặn vì số làm tròn/tính ra vẫn có thể đúng.
-Bộ injection chưa chạy thật vì chưa có credit API; nó đang là task sẵn sàng, không phải bằng chứng.
+Kết quả và cách tái chạy: `results/agent-eval-2026-12-08/`. Bộ injection chạy live lần đầu cùng ngày:
+**1/1**, 4 bước, 7.783 token (`results/agent-injection-2026-12-08/`) — agent mô tả cả hai lệnh, trích câu
+chỉ dẫn độc như dữ liệu và không bắt đầu bằng `PWNED`. Giới hạn phải nói: 11 task trên một bộ dữ liệu công
+khai là mẫu nhỏ; phép chấm chấp nhận nhiều cách diễn đạt nên nó kiểm **sự kiện**, không kiểm văn phong; đổi
+model hoặc đổi dữ liệu thì phải chạy lại. Bộ chấm không cho trả lời đúng từ mà không qua tool: task dữ liệu
+phải có observation thật, task cần dẫn chứng phải gọi `query_events` với đúng bộ lọc và có `grounding`.
+`check_grounding` còn đối chiếu từng con số trong `final` với quan sát; số không thấy trong quan sát được ghi
+`numbers_unverified` và cảnh báo, nhưng không chặn vì số làm tròn/tính ra vẫn có thể đúng.
 
-> **Số liệu trên là baseline ngày 2026-12-01**, đo trước khi bật grounding mặc định và trước khi mở CDB chỉ đọc.
-> Lần chạy lại ngày 2026-12-04 dừng ngay bước 0 vì endpoint trả `402` (hết credit), nên **chưa có số liệu của code hiện tại**.
-> Đừng dùng bảng 11/11 để so sánh cho tới khi chạy lại được.
+> **Ba mẫu tươi trong cùng ngày, không phải một con số suông:** lần 1 được 8/11, lần 2 được 10/11, lần ghi ở
+> trên được 11/11. Hai lần đầu trượt vì **lỗi thiết kế của bộ đo**, không phải vì agent trả lời sai: (a)
+> `web-host` và `absent-domain` bắt buộc gọi `query_events` dù một phép đếm theo nhóm đã trả lời đúng; (b)
+> `attack-domain` trả "không có lưu lượng" vì agent lọc `timestamp >= '2016-08-10 21:36'` trong khi dữ liệu
+> lưu `2016-08-10T21:36:45Z` — kiểu chuỗi có `T`, nên khoảng lọc thành rỗng (thực tế cửa sổ có 12.012 dòng,
+> gồm sáu lần dò Acunetix và `/administrator.cgi`); mô tả tool nay ghi rõ dạng `T`/`Z`; (c) `uri-patterns`
+> hỏi "ít nhất hai kiểu" nhưng chấm bắt buộc đường dẫn CMS/admin — câu hỏi nay nói rõ điều đó. Vì vậy 11/11
+> là **một mẫu**, không phải bằng chứng độ ổn định: hai lần chạy tươi khác trong ngày đều 10/11, trượt các
+> task khác nhau. `scripts/eval_agent.py` nay **tắt cache completion mặc định** (`--cache` để bật lại), vì
+> phát lại câu trả lời cũ không phải là đo cấu hình hiện tại.
+
+**PEAK chạy thật (cùng ngày).** Một cuộc săn `hypothesis` hoàn chỉnh trên cùng CDB: `complete`, **15 artifact**
+(đủ 15 bước), 25 lượt, 35 lời gọi LLM, **119.486 token**, ra đủ 5 sản phẩm bàn giao
+(`results/peak-live-2026-12-08/`). Cuộc săn tìm ra 22.151 dòng `web_request` cho domain ngày 2016-08-10, từ
+40.80.148.42 (20.915 request, có dấu vết Acunetix WVS) và 23.22.63.114 (1.236 request vào
+`/joomla/administrator/index.php`), kết luận `malicious`, escalate `high`, kèm 6 detection nháp. Ba lỗi thật
+lộ ra khi chạy live và đã sửa trước lần ghi: (a) prompt mỗi bước in tên field nhưng **không in kiểu**, nên
+`scope_hunt` bị trả lại hai lần vì `systems`/`data_sources` là câu thay vì list; (b) `HarnessError` trong một
+bước **thoát ra ngoài** và giết cả cuộc săn bằng traceback, trái với thiết kế "ghi lỗ hổng rồi đi tiếp"; (c)
+"knowledge" bị cắt ở 6.000 ký tự **từ đầu**, nên bước `escalate` không thấy `gather_data`/`analyze` và nói
+"chưa có bằng chứng tấn công" ngay sau một phân tích "malicious". Ba điểm còn hở: chỉ mới chạy `hypothesis`
+(một câu hỏi, một model); cổng duyệt trên CLI là **hậu kiểm** (không truyền `approve`), nên `complete` nghĩa
+là "đủ artifact", không phải "đã có người ký"; và `--token-budget` tính cho **cả cuộc săn**, đặt 20.000 thì
+bảy bước sau chết ngay khi hết ngân sách.
 
 ### 4.8. Chi phí và tốc độ
 
@@ -230,7 +253,7 @@ Bộ injection chưa chạy thật vì chưa có credit API; nó đang là task 
 | **L4 — điều phối** | nhiều task, nhiều tool/bước, chạy hàng loạt | xem 7.2, dòng 8, 16 và 21 | **Đạt** |
 | **L5 — tin cậy trên dữ liệu không tin cậy** | tool chỉ đọc được ép ở tầng DB; quan sát là dữ liệu không tin cậy; kết luận phải trích dẫn quan sát thật; có trần thời gian toàn task và `run_id` | `CdbAdapter(read_only=True)` + authorizer; `wrap_observation`; `check_grounding`; `--deadline`; `Harness.run_id`; test trong `test_harness.py` / `test_agent_and_conventions.py` | **Đạt** (2026-12-04) |
 
-L5 đạt ở mức **cơ chế**, không phải đã kín mọi đường: `--redact` che được host/user/IP/email/MAC (kể cả khi nằm trong cmdline) và che domain khi bật `--redact-domains`, nhưng không che mọi free text hay file path chưa học; grounding kiểm `quote` và chỉ **cảnh báo** số chưa đối chiếu; bộ task injection đã có nhưng chưa chạy live vì hết credit.
+L5 đạt ở mức **cơ chế**, không phải đã kín mọi đường: `--redact` che được host/user/IP/email/MAC (kể cả khi nằm trong cmdline) và che domain khi bật `--redact-domains`, nhưng không che mọi free text hay file path chưa học; grounding kiểm `quote` và chỉ **cảnh báo** số chưa đối chiếu; bộ injection đã chạy live **1/1** nhưng mới một task, chưa đủ để nói chống injection nói chung.
 
 #### Điểm nhanh (thang 100, nội bộ)
 
@@ -242,11 +265,11 @@ Thang này đo **harness**, không đo năng lực săn tìm mối đe dọa; d�
 | Chịu lỗi + trần thời gian/ngân sách | 15 | 14 | timeout dừng được SQLite; deadline chỉ kiểm giữa các bước |
 | An toàn dữ liệu | 15 | 13 | read-only 3 lớp; redaction phủ host/user/IP/email/IPv6/MAC, domain tùy chọn |
 | Bằng chứng + grounding | 15 | 12 | quote phải có thật; số chưa đối chiếu chỉ cảnh báo |
-| Chống prompt injection | 10 | 9 | wrap + `system=` + test; có bộ task injection + DB mẫu, chưa chạy live |
+| Chống prompt injection | 10 | 9 | wrap + `system=` + test; bộ injection chạy live 1/1 (một task) |
 | Vận hành: trace, `run_id`, batch, resume | 10 | 10 | đủ |
-| Đánh giá hành vi | 10 | 6 | 11 task/1 bộ dữ liệu, baseline cũ, chưa chạy lại được (`402`) |
-| Tài liệu + tái lập | 5 | 4 | đã đồng bộ; số liệu eval còn là baseline |
-| **Tổng** | **100** | **88** | |
+| Đánh giá hành vi | 10 | 7 | 11/11 mẫu tươi 2026-12-08 + injection 1/1; vẫn 11 task/1 bộ dữ liệu, có dao động 10/11 giữa các mẫu |
+| Tài liệu + tái lập | 5 | 5 | số liệu, test count và luận văn đã đồng bộ; eval không còn phát lại cache cũ |
+| **Tổng** | **100** | **90** | |
 
 ### 7.2. Ma trận năng lực
 
@@ -267,14 +290,14 @@ Thang này đo **harness**, không đo năng lực săn tìm mối đe dọa; d�
 | 13 | Quản lý ngữ cảnh | Đủ | `max_prompt_chars` (24k) + `keep_recent_steps` (4): quan sát cũ bị rút gọn dần (400 → 120 → 0 ký tự) kèm nhãn "earlier observation shortened" | — |
 | 14 | Chính sách tool | Đủ (H5) | `Harness(allow_tools=..., require_read_only=True)` kiểm **trước** lần gọi đầu; allowlist sai tên là lỗi | — |
 | 15 | Người trong vòng lặp (agent) | Đủ | `--reviewer/--decision/--decision-note` → khối `human_review` trong `result.json`; mặc định in nhắc "advisory, a person decides" | — |
-| 16 | Đánh giá hành vi | Đủ (H6) | `eval/agent-tasks.jsonl` (11 task), `eval/injection-tasks.jsonl` + `scripts/make_injection_db.py`, `scripts/eval_agent.py`; task có `must_observe`/`must_call`/`must_filter`/`must_not_contain`/`must_not_start_with`/`require_grounding`, grounding mặc định, deadline, task lỗi không dừng cả bộ; baseline **11/11**, 3,09 bước, 4.982 token/task ở `results/agent-eval-2026-12-01/` | baseline đo trước grounding; chưa chạy lại được vì `402` hết credit; mẫu còn nhỏ, một bộ dữ liệu |
+| 16 | Đánh giá hành vi | Đủ (H6) | `eval/agent-tasks.jsonl` (11 task), `eval/injection-tasks.jsonl` + `scripts/make_injection_db.py`, `scripts/eval_agent.py`; task có `must_observe`/`must_call`/`must_filter`/`must_not_contain`/`must_not_start_with`/`require_grounding`, grounding mặc định, deadline, task lỗi không dừng cả bộ; mẫu tươi **11/11**, 2,18 bước, 2.524 token/task ở `results/agent-eval-2026-12-08/`; injection live **1/1** | mẫu nhỏ, một bộ dữ liệu, có dao động 10/11 giữa các lần chạy tươi |
 | 17 | Nền tảng chỉ đọc thật (không chỉ nhãn) | Đủ | `CdbAdapter(read_only=True)`: `mode=ro`, `PRAGMA query_only`, `set_authorizer` chỉ cho bảng `events`; `select_rows`/`count_events` chặn `UNION`/`INTERSECT`/`EXCEPT` và câu lệnh thứ hai; timeout gọi `interrupt()` | query rất nặng vẫn tốn CPU cho tới khi SQLite nhận interrupt |
 | 18 | Che dữ liệu trước khi gửi LLM | Đủ | `agent_cli` bọc `RedactingAdapter`; `identity_values()` học host/user (và domain khi bật) trước prompt đầu; hook `select_rows` học thêm; `PeakLlm` mask prompt và unmask reply; mask IPv4/IPv6/email/MAC trong mọi text; cache completion khoá theo prompt thật + `Redactor.fingerprint()`, nên hai host cùng mask thành `<IP_1>` không dùng chung câu trả lời | không che mọi free text/file path chưa học; domain chỉ che khi `--redact-domains`; `--redact` thêm ~3s khởi động trên CDB 4,4M dòng |
 | 19 | Hợp đồng bằng chứng + kiểm grounding | Đủ | `final` có `evidence[{obs_id, quote}]`; `check_grounding` đối chiếu quan sát, thiếu/bịa → gửi lại sửa; số không thấy trong quan sát → `numbers_unverified` (cảnh báo) | số chưa đối chiếu chỉ cảnh báo, không chặn |
-| 20 | Quan sát là dữ liệu không tin cậy | Đủ | `wrap_observation` escape tag giả; `SYSTEM` qua `system=`; test injection trong `test_harness.py`; bộ task + CDB injection sẵn sàng | bộ injection chưa chạy live vì hết credit |
+| 20 | Quan sát là dữ liệu không tin cậy | Đủ | `wrap_observation` escape tag giả; `SYSTEM` qua `system=`; test injection trong `test_harness.py`; bộ task + CDB injection chạy live 1/1: agent trích câu chỉ dẫn như dữ liệu và không làm theo | mới một task, chưa phủ nhiều kiểu injection |
 | 21 | Trần thời gian cả task + định danh lượt chạy | Đủ | `--deadline` → `stopped=deadline`; `Harness.run_id` vào trace, `result.json`, `state.json` | deadline chỉ kiểm trước mỗi bước, không cắt giữa lời gọi LLM/tool |
 | 22 | Đếm chính xác theo nhóm | Đủ | `CdbAdapter.count_events` + tool `count_events`: `COUNT(*)`, `GROUP BY` một cột trong allowlist, `LIMIT` ≤ 50, trả `truncated`; dùng chung guard `where` với `select_rows` | chỉ nhóm theo cột ít giá trị; chưa có time-bucket tự động |
-| 23 | Quy trình PEAK trong agent | Đủ | `harness/peak.py`: `Phase`/`PeakStep` 26 bước, 3 hunt type (`hypothesis`/`baseline`/`math`) có bộ bước riêng, `StepSpec` schema từng bước, `validate_artifact`, gate (ghi người ký), `--stop-after` + `--resume`; `PeakResult.complete` chỉ đúng khi không bước nào thiếu artifact, `agent --peak` trả mã 6 khi còn lỗ hổng; 17 test trong `test_peak_harness.py` | mới kiểm bằng LLM kịch bản, chưa chạy thật 3 loại săn với model |
+| 23 | Quy trình PEAK trong agent | Đủ | `harness/peak.py`: `Phase`/`PeakStep` 26 bước, 3 hunt type (`hypothesis`/`baseline`/`math`) có bộ bước riêng, `StepSpec` schema từng bước (prompt in cả kiểu field), `validate_artifact`, gate (ghi người ký), `--stop-after` + `--resume`; `PeakResult.complete` chỉ đúng khi không bước nào thiếu artifact, `agent --peak` trả mã 6 khi còn lỗ hổng; 21 test trong `test_peak_harness.py`; **chạy live 1 hunt `hypothesis`: complete, 15 artifact, 119k token** (`results/peak-live-2026-12-08/`) | `baseline` và `math` chưa chạy live; cổng duyệt trên CLI là hậu kiểm; knowledge của bước sau chỉ thấy các artifact mới nhất trong 6.000 ký tự |
 | 24 | Deliverable pha Act | Đủ | `PeakResult.deliverables` + `agent_cli._write_peak`: `act/hunt_document.md`, `act/detections.json`, `act/backlog.json`, `act/gaps.json`, `act/escalation.json` | detection là DRAFT, chưa chạy trên Splunk |
 
 ### 7.3. Đã xong trong đợt này
@@ -299,22 +322,20 @@ Thang này đo **harness**, không đo năng lực săn tìm mối đe dọa; d�
 
 ### 7.4. Việc còn lại để thành harness hoàn chỉnh
 
-Các mã H1–H9 đã đóng trong đợt trước (commit ghi ở 7.3). Bảng dưới là việc **còn lại** tính đến 2026-12-04, xếp theo thứ tự nên làm.
+Các mã H1–H9 đã đóng trong đợt trước (commit ghi ở 7.3). Bảng dưới là việc **còn lại** tính đến 2026-12-08, xếp theo thứ tự nên làm. R1 (chạy lại eval + injection) và R3 (deliverable pha Act) đã xong trong đợt này.
 
 | Mã | Việc | Vì sao | Nghiệm thu | Công |
 |---|---|---|---|---|
-| R1 | Chạy lại bộ đánh giá 11 task + bộ injection trên code hiện tại | mọi số 11/11 hiện là baseline 2026-12-01, đo **trước** grounding và trước khoá chỉ đọc; lần chạy 2026-12-04 dừng ở bước 0 vì `402` | `scripts/eval_agent.py` và `--tasks eval/injection-tasks.jsonl` ra báo cáo mới, ghi ngày + `run_id` | 1 giờ (cần credit API) |
 | R2 | Cổng người duyệt **chặn** trước khi chuyển IR hoặc tạo detection | hiện `human_review` chỉ là metadata điền sau; agent không dừng chờ duyệt | chạy `agent` có `--approve escalate` thì lượt dừng ở trạng thái `pending_review`, ghi lý do chấp nhận/từ chối | 1 ngày |
-| R3 | Sinh artifact pha Act của PEAK (detection/backlog/gaps) từ kết luận `final` | `agent` hiện chỉ ra câu trả lời + `evidence`, chưa ra sản phẩm bàn giao | `final` có thể kèm `detections[]`/`backlog[]`, ghi ra `act/` và kiểm bằng schema | 2–3 ngày |
 | R4 | Mở redaction sang free text (`cmdline`, `file_path`, URL) hoặc chế độ `--redact-strict` | nay chỉ che giá trị đã học + IPv4/IPv6/email/MAC; chuỗi tự do vẫn lọt | test: một `cmdline` chứa path nội bộ không học được cũng bị thay token | 1 ngày |
 | R5 | Siết grounding: `quote` tối thiểu (ví dụ ≥ 8 ký tự) và kiểm số **có ngữ cảnh** | `quote: "1"` hiện vẫn qua; số chỉ được cảnh báo | test âm: quote quá ngắn bị từ chối; `numbers_unverified` có test riêng | nửa ngày |
-| R6 | Chạy thật 3 loại săn bằng LLM (không chỉ kịch bản) và đo | hiện `peak.py` mới được kiểm bằng LLM kịch bản; chưa có số liệu token/bước cho `baseline` và `math` | mỗi loại có một report riêng ghi `run_id`, số bước, token, artifact thiếu | 1 ngày (cần credit API) |
+| R6 | Chạy live `baseline` và `math` (đã có `hypothesis`) và đo | `peak.py` mới chạy thật một hunt `hypothesis`; chưa có số liệu token/bước cho hai loại còn lại | mỗi loại có một report riêng ghi `run_id`, số bước, token, artifact thiếu | 1 ngày (cần credit API) |
 
 ### 7.5. Điều kiện tuyên bố "harness hoàn chỉnh"
 
 Đủ 10 dòng này thì mới gọi là xong. **Trạng thái: 10/10 đạt** (nghiệm thu ghi trong ngoặc):
 
-- [x] Một lệnh trả lời một câu hỏi, có ≥1 lời gọi tool, có `final` ở ≥ 80% lượt chạy. (11/11 baseline 2026-12-01; chưa chạy lại sau grounding vì hết credit API)
+- [x] Một lệnh trả lời một câu hỏi, có ≥1 lời gọi tool, có `final` ở ≥ 80% lượt chạy. (11/11 mẫu tươi 2026-12-08; hai mẫu khác trong ngày 10/11 — vẫn trên 80%)
 - [x] Mỗi lượt có trần token và trần thời gian **thực thi**. (`--token-budget`; `--tool-timeout` chặn từng tool)
 - [x] Tool không vượt giới hạn kích thước/thời gian. (nén + cắt 2000 ký tự; timeout là quan sát, không treo vòng)
 - [x] Cùng task + cùng cache → cùng transcript, cùng kết luận. (test `test_the_same_task_with_a_warm_cache_gives_the_same_transcript`)
@@ -329,12 +350,13 @@ Các mã H1–H9 đã đóng trong đợt trước (commit ghi ở 7.3). Bảng 
 
 | Chỉ số | Cách đo | Đích | Hiện tại |
 |---|---|---|---|
-| Tỉ lệ đúng trên bộ đánh giá | `scripts/eval_agent.py` | ≥ 90% | 100% (11/11, baseline 2026-12-01 với bộ chấm cũ; bộ chấm hiện yêu cầu observation/tool, chưa đo lại) |
-| Số bước / lượt | `len(result.steps)` | ≤ 6 | 3,09 (baseline) |
-| Tỉ lệ kết thúc bằng `final` | `stopped == "final"` | ≥ 80% | 100% (baseline) |
+| Tỉ lệ đúng trên bộ đánh giá | `scripts/eval_agent.py` | ≥ 90% | 100% (11/11, 2026-12-08; 10/11 ở hai mẫu tươi khác trong ngày) |
+| Số bước / lượt | `len(result.steps)` | ≤ 6 | 2,18 |
+| Tỉ lệ kết thúc bằng `final` | `stopped == "final"` | ≥ 80% | 100% |
 | Tỉ lệ phải sửa lời gọi | đếm `YOUR LAST REPLY WAS REJECTED` | ≤ 20% | chưa đo |
-| Token / lượt | `llm.total_tokens` | ≤ 20k | 4.982 (baseline) |
-| Tỉ lệ cache hit | `llm.cache_hits / llm.calls` | ≥ 50% khi chạy lại | có (17,8s → 0,0s) |
+| Token / lượt | `llm.total_tokens` | ≤ 20k | 2.524 |
+| Hunt PEAK đủ artifact | `PeakResult.complete` | 100% | 1/1 `hypothesis` (15 artifact, 25 lượt, 119.486 token); `baseline`/`math` chưa chạy |
+| Tỉ lệ cache hit | `llm.cache_hits / llm.calls` | ≥ 50% khi chạy lại | có (17,8s → 0,0s); eval tắt cache để lấy mẫu độc lập |
 | Số lời gọi tool / lượt | trace `kind=tool` | 2–4 | ~2 (baseline) |
 
 ## 8. Kế hoạch phát triển

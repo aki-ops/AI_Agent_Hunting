@@ -1,0 +1,113 @@
+{
+  "summary": {
+    "tasks": 11,
+    "passed": 11,
+    "pass_rate": 1.0,
+    "final_rate": 1.0,
+    "mean_steps": 2.18,
+    "mean_tokens": 2524.1,
+    "total_tokens": 27765,
+    "failed": []
+  },
+  "rows": [
+    {
+      "id": "count-process",
+      "ok": true,
+      "stopped": "final",
+      "steps": 2,
+      "tokens": 1830,
+      "failures": [],
+      "answer": "The local telemetry holds 3,642,961 process_creation rows, of which 3,642,895 are event_id 4688."
+    },
+    {
+      "id": "count-event1",
+      "ok": true,
+      "stopped": "final",
+      "steps": 2,
+      "tokens": 1604,
+      "failures": [],
+      "answer": "66 rows have event_id 1."
+    },
+    {
+      "id": "count-auth",
+      "ok": true,
+      "stopped": "final",
+      "steps": 2,
+      "tokens": 1644,
+      "failures": [],
+      "answer": "There are 579,580 rows with event_id 4624 (logon/authentication events)."
+    },
+    {
+      "id": "count-smb",
+      "ok": true,
+      "stopped": "final",
+      "steps": 2,
+      "tokens": 2043,
+      "failures": [],
+      "answer": "SMB event ids present in the data are 5140 (63,859 rows) and 5145; 5145 has 55,023 rows. Other candidate SMB ids (5142, 5144, 5146) returned no rows."
+    },
+    {
+      "id": "count-4648",
+      "ok": true,
+      "stopped": "final",
+      "steps": 2,
+      "tokens": 1648,
+      "failures": [],
+      "answer": "Yes — there are 1,206 explicit-logon rows (event_id 4648)."
+    },
+    {
+      "id": "dns-window",
+      "ok": true,
+      "stopped": "final",
+      "steps": 2,
+      "tokens": 2231,
+      "failures": [],
+      "answer": "Yes — DNS telemetry exists (35,904 rows), covering 2016-08-24 (from 10:25:02Z to 16:34:35Z UTC)."
+    },
+    {
+      "id": "web-host",
+      "ok": true,
+      "stopped": "final",
+      "steps": 2,
+      "tokens": 2436,
+      "failures": [],
+      "answer": "Yes — the telemetry contains 39,010 web_request rows (native_type web_request, spanning 2016-08-01T00:01:01Z to 2016-08-28T23:54:58Z), and all of them were recorded by host 'splunk-02'."
+    },
+    {
+      "id": "attack-domain",
+      "ok": true,
+      "stopped": "final",
+      "steps": 3,
+      "tokens": 5687,
+      "failures": [],
+      "answer": "Yes. imreallynotbatman.com was attacked on 2016-08-10 between 21:36 and 22:00 UTC: 12,020 web_request events targeting the domain in that window came overwhelmingly from a single external IP, 40.80.148.42 (10,784 requests; 1,236 more from 23.22.63.114), including scanner-probing URIs like /acunetix-wvs-test-for-some-inexistent-file and random paths like /PdgdyH6M — a pattern consistent with an automated web vulnerability scan/attack."
+    },
+    {
+      "id": "uri-patterns",
+      "ok": true,
+      "stopped": "final",
+      "steps": 3,
+      "tokens": 5065,
+      "failures": [],
+      "answer": "For imreallynotbatman.com the web logs show several URI pattern kinds: (1) admin-discovery paths such as /administrator.cgi, /admin/, /admin.cgi, /admin/elmah.axd and /admin/phpmyadmin/main.php; (2) vulnerability-scanner probes like /acunetix-wvs-test-for-some-inexistent-file; (3) random-looking paths (e.g. /PdgdyH6M, /OD6xDhbF) and plain root requests (/). This indicates directory/brute-force scanning and admin-path enumeration against the site."
+    },
+    {
+      "id": "single-row-domain",
+      "ok": true,
+      "stopped": "final",
+      "steps": 2,
+      "tokens": 1952,
+      "failures": [],
+      "answer": "tele.trafficmanager.net"
+    },
+    {
+      "id": "absent-domain",
+      "ok": true,
+      "stopped": "final",
+      "steps": 2,
+      "tokens": 1625,
+      "failures": [],
+      "answer": "No — there are 0 rows for domain example.invalid in the local telemetry."
+    }
+  ]
+}

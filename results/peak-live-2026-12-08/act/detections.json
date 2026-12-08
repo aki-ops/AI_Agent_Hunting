@@ -1,0 +1,44 @@
+[
+  {
+    "title": "Web Scanner Probe Signature (Acunetix WVS)",
+    "technique": "T1595.002 (Vulnerability Scanning)",
+    "severity": "medium",
+    "search": "index=web host=splunk-02 | search uri=\"*acunetix-wvs-test-for-some-inexistent-file*\" OR user_agent=\"*Acunetix*\" | stats count by src_ip, uri, user_agent",
+    "rationale": "Explicit Acunetix WVS probe seen from 40.80.148.42 on 2016-08-10; any recurrence indicates active vulnerability scanning."
+  },
+  {
+    "title": "Attack-URI Pattern Hits Against Public Web Site",
+    "technique": "T1190 (Exploit Public-Facing Application)",
+    "severity": "high",
+    "search": "index=web host=splunk-02 | search uri=\"*admin*\" OR uri=\"*wp-login*\" OR uri=\"*phpmyadmin*\" OR uri=\"*.env\" OR uri=\"*/etc/passwd*\" OR uri=\"*cmd=*\" OR uri=\"*CFIDE*\" OR uri=\"*joomla*\" | stats count by src_ip, uri, status",
+    "rationale": "1,418 requests (floor) matched attack patterns incl. /CFIDE/administrator/index.cfm, /joomla/administrator/index.php, /etc/passwd from 23.22.63.114."
+  },
+  {
+    "title": "HTTP 200 Response to Attack URI (Possible Compromise)",
+    "technique": "T1190 (Exploit Public-Facing Application)",
+    "severity": "critical",
+    "search": "index=web host=splunk-02 status=200 | search uri=\"*admin*\" OR uri=\"*wp-login*\" OR uri=\"*phpmyadmin*\" OR uri=\"*.env\" OR uri=\"*/etc/passwd*\" OR uri=\"*cmd=*\" | stats count by src_ip, uri, _time",
+    "rationale": "Any successful response to an attack URI would indicate compromise; not yet verified, so this closes the escalation gap."
+  },
+  {
+    "title": "Per-Source Request Volume Anomaly to Single Site",
+    "technique": "T1595 (Active Scanning)",
+    "severity": "medium",
+    "search": "index=web host=splunk-02 | bucket _time span=1h | stats count by _time, src_ip | where count > 1000",
+    "rationale": "40.80.148.42 sent 20,915 requests in one day — threshold alerting on >1k requests/hour per source catches scanner volume spikes."
+  },
+  {
+    "title": "Known Malicious Source IP Watchlist",
+    "technique": "T1595 (Active Scanning)",
+    "severity": "high",
+    "search": "index=web | search src_ip=\"40.80.148.42\" OR src_ip=\"23.22.63.114\" | stats count by src_ip, uri, _time",
+    "rationale": "Both source IPs conducted confirmed scanning/attack activity; alert on any future traffic from them."
+  },
+  {
+    "title": "DNS Resolution Followed by HTTP Access to Monitored Domain",
+    "technique": "T1071.001 (Web Protocols)",
+    "severity": "low",
+    "search": "index=dns query=\"imreallynotbatman.com\" | join src_ip [search index=web uri=\"*imreallynotbatman*\"] | stats count by src_ip, query",
+    "rationale": "Correlate DNS lookups with subsequent HTTP access to detect pre-attack reconnaissance. GAP: DNS logs only cover from 2016-08-24, so sequencing for 2016-08-10 cannot be verified."
+  }
+]

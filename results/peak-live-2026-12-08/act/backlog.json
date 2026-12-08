@@ -1,0 +1,10 @@
+[
+  "Verify whether any attack URIs received HTTP 200 responses on splunk-02 (compromise confirmation, closes the escalation gap)",
+  "Check DNS logs availability/coverage gap — DNS data only begins 2016-08-24, so DNS-then-HTTP sequencing for 2016-08-10 is unverified",
+  "Investigate source IP 40.80.148.42 (Acunetix WVS, 20,915 requests) for activity against other hosts/sites beyond imreallynotbatman.com",
+  "Investigate source IP 23.22.63.114 (1,236 requests) for broader infrastructure ties and other targets",
+  "Assess encoding/obfuscation blind spots in URI attack-pattern matching (current 1,418 hits are a floor)",
+  "Review web_request rows outside the 2016-08-10 window for earlier/later reconnaissance from the same source IPs",
+  "Audit whether the attack URIs (/CFIDE, /joomla admin, /etc/passwd, wp-login, phpmyadmin, .env) correspond to services actually present on splunk-02 and their patch status",
+  "Validate and tune the newly created detections (scanner signatures, volume anomaly, watchlist, 200-response-to-attack-URI) for false positives"
+]

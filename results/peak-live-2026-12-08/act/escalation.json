@@ -1,0 +1,15 @@
+{
+  "escalate": true,
+  "severity": "high",
+  "reason": "Confirmed automated scanning/attack from 40.80.148.42 (20,915 requests incl. Acunetix WVS probe) and 23.22.63.114 (1,236 requests) against splunk-02 on 2016-08-10, with ≥1,418 attack-URI hits (/CFIDE/administrator/index.cfm, /etc/passwd, /joomla/administrator/index.php). Verify by filtering 2016-08-10 web_request rows on those src_ips and URIs; check for 200 responses to attack URIs to rule out compromise. Not critical only because compromise is unconfirmed.",
+  "_meta": {
+    "phase": "execute",
+    "gated": true,
+    "review": {
+      "required": true,
+      "decision": "",
+      "reviewer": "",
+      "note": ""
+    }
+  }
+}

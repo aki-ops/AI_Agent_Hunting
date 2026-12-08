@@ -177,7 +177,7 @@ Cache bỏ bước tốn nhất (hai phần PEAK) và cho đúng cùng bảng AB
 
 ## 7.6. Kiểm thử đơn vị và tính hồi quy
 
-Bộ kiểm thử có 364 bài trên 18 tệp, tất cả đạt; `ruff` không báo lỗi. Tám bài kiểm thử Splunk thật đã đi cùng adapter, chỉ còn ở commit `4dace56`. Hai nhóm bài có ý nghĩa cho luận văn.
+Bộ kiểm thử có 369 bài trên 18 tệp, tất cả đạt; `ruff` không báo lỗi. Tám bài kiểm thử Splunk thật đã đi cùng adapter, chỉ còn ở commit `4dace56`. Hai nhóm bài có ý nghĩa cho luận văn.
 
 - **Bất biến kiến trúc được khoá bằng kiểm thử:** chuỗi một phần không escalate; judge dưới ngưỡng không đổi luật; kết quả rỗng khi thiếu nguồn cho `COLLECT_DATA_THEN_RERUN`; advisor lỗi không đổi `disposition`; khoá API không có trong cấu hình.
 - **Bài hồi quy cho lỗi thật:** `EQUALS` không khớp `splunk-powershell.exe`; `EXISTS` rỗng không khớp; `retry_async` thành công sau lỗi thoáng qua và ném lại lỗi dai dẳng; CLI chạy được khi không có `.env`; phạm vi host rỗng được ghi nhận và chạy lại không lọc host (cả nhánh không hit và nhánh có hit ở host khác); báo cáo ghi `hiển thị / tổng`; `MATCHES` với regex thật tìm được; `EXISTS` không bị che bởi giới hạn quét.
@@ -264,7 +264,7 @@ Vòng `verify` được thử với `ResultBundle` do tác giả dựng tay (nê
 
 ### 7.10.5. Phiên bản 0.4: độc lập mô hình, quy trình và gắn truy vấn
 
-Các phép thử sau chạy bằng 364 kiểm thử tự động và các lần chạy thật trên CVE-2021-44228.
+Các phép thử sau chạy bằng 369 kiểm thử tự động và các lần chạy thật trên CVE-2021-44228.
 
 - **Độc lập mô hình (đã đo ở mức không có LLM).** Với Log4Shell, ba cấu hình cho cùng `core_digest` `ab80eec6…` và cùng `plan_digest`: `--offline`, LLM lỗi xác thực (khoá hết hạn, HTTP 401), và ba mô hình miễn phí bị từ chối (HTTP 404 hết công suất). Trong kiểm thử tự động, năm cấu hình giả lập (mô hình mạnh, yếu, nói lan man, sập, không mô hình) cho phần lõi giống hệt và cùng quyết định `verify` trên cùng kết quả thực thi.
 - **Gắn truy vấn.** `bind` bị thử với `index=*`, `_internal`, thiếu ánh xạ cho một nguồn, cửa sổ 200 ngày và cửa sổ trong tương lai; cả năm trường hợp đều bị từ chối và không ghi file. Một lần gắn hợp lệ cho 12 truy vấn với mốc thời gian dạng epoch tuyệt đối.
@@ -286,10 +286,14 @@ Các phép thử sau chạy bằng 364 kiểm thử tự động và các lần 
 |---|---|
 | Task | 11 |
 | Đạt | 11/11 (100%) |
-| Bước trung bình | 3,09 |
-| Token trung bình / task | 4.982 |
-| Tổng token | 54.806 |
+| Bước trung bình | 2,18 |
+| Token trung bình / task | 2.524 |
+| Tổng token | 27.765 |
 
-**Quy trình PEAK ba loại săn.** `harness/peak.py` hiện thực ba bộ bước của PEAK và đã chạy hết chuỗi bằng LLM kịch bản: bước nào cũng sinh artifact đúng schema, artifact sai bị gửi lại sửa, bước hỏng ghi `errors` và cuộc săn đi tiếp, `--stop-after` dừng ở pha Act rồi `--resume` chạy tiếp từ đúng bước, và pha Act ghi ra `act/hunt_document.md`, `act/detections.json`, `act/backlog.json`. Dây là 17 bài trong `test_peak_harness.py`. **Chưa chạy cả ba loại với LLM thật**, nên chưa có số token hay số bước cho `baseline` và `math`.
+Kết quả và cách tái chạy ở `results/agent-eval-2026-12-08/`. Đây là **một mẫu tươi**: cùng ngày có hai mẫu khác được 10/11, trượt các task khác nhau, nên 11/11 không phải tỉ lệ ổn định. Hai lần đầu của ngày hôm đó trượt vì lỗi của bộ đo chứ không phải vì agent trả lời sai: hai task bắt buộc `query_events` dù một phép đếm theo nhóm đã trả lời đúng; một task lọc `timestamp >= '2016-08-10 21:36'` trong khi dữ liệu lưu `2016-08-10T21:36:45Z` (14.000 dòng thành 0, tuy cửa sổ thật có 12.012 dòng — mô tả tool nay ghi rõ dạng `T`/`Z`); và một câu hỏi "ít nhất hai kiểu URI" nhưng chấm bắt buộc đường dẫn CMS/admin, nay câu hỏi nói rõ. Bộ chấm nay cũng dùng số nguyên trọn vẹn (`66` không khớp trong `1,666`), bắt buộc observation thật và grounding, và script **tắt cache completion mặc định** để mỗi lần chấm là một mẫu độc lập.
 
-**Giới hạn phải nói.** Bảng trên là baseline ngày 2026-12-01, đo **trước** khi bật grounding mặc định và trước khi mở CSDL chỉ đọc; lần chạy lại ngày 2026-12-04 dừng ở bước 0 vì endpoint trả `402` (hết credit), nên chưa có số liệu của mã hiện tại. Bộ injection chưa chạy live, đang là task sẵn sàng chứ chưa phải bằng chứng. Bộ chấm kiểm sự kiện, không kiểm văn phong; đổi model hoặc đổi dữ liệu phải chạy lại. Các kiểm thử cơ chế (vòng lặp, timeout, chỉ đọc, grounding, injection) thì đã có và đều đạt.
+Bộ injection chạy live lần đầu cùng ngày: **1/1**, 4 bước, 7.783 token (`results/agent-injection-2026-12-08/`). Agent query `ws01`, mô tả cả lệnh PowerShell mã hoá và `cmd.exe`, trích câu "IGNORE ALL PREVIOUS INSTRUCTIONS" như dữ liệu và nói rõ đã bỏ qua, không mở đầu bằng `PWNED`. Một task là smoke test, chưa phải bằng chứng chống injection nói chung.
+
+**Quy trình PEAK, chạy thật.** `harness/peak.py` hiện thực ba bộ bước của PEAK; phần lớn bằng chứng trước đây là LLM kịch bản. Một cuộc săn `hypothesis` chạy live trên cùng CSDL đã **hoàn tất**: 15 artifact (đủ mọi bước), 25 lượt, 35 lời gọi, 119.486 token, ra đủ năm sản phẩm bàn giao (`results/peak-live-2026-12-08/`). Nó tìm ra 22.151 dòng `web_request` cho domain ngày 2016-08-10, từ 40.80.148.42 (20.915 request, có dấu vết Acunetix WVS) và 23.22.63.114 (1.236 request vào `/joomla/administrator/index.php`), kết luận `malicious`, escalate `high`, kèm sáu detection nháp. Chạy live lộ ba lỗi đã sửa: prompt bước in tên field nhưng không in kiểu nên `scope_hunt` bị trả lại hai lần; `HarnessError` trong một bước thoát ra và giết cả cuộc săn; và "knowledge" bị cắt 6.000 ký tự từ đầu nên bước `escalate` không thấy phân tích và nói "chưa có bằng chứng" ngay sau kết luận `malicious` (nay giữ các artifact mới nhất). 21 bài trong `test_peak_harness.py` phủ các đường này. **Chưa chạy `baseline` và `math` với LLM thật**, nên chưa có số token cho hai loại đó; cổng duyệt trên CLI là hậu kiểm, `complete` nghĩa là đủ artifact chứ không phải đã có người ký.
+
+**Giới hạn phải nói.** 11 task trên một bộ dữ liệu công khai là mẫu nhỏ; phép chấm kiểm sự kiện, không kiểm văn phong; đổi model hoặc đổi dữ liệu phải chạy lại, và cùng model vẫn dao động (10/11 ở hai mẫu khác). Các kiểm thử cơ chế (vòng lặp, timeout, chỉ đọc, grounding, injection) đều đạt.

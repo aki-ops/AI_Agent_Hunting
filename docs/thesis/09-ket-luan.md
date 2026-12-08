@@ -4,7 +4,7 @@
 
 Đồ án đã tái cấu trúc một kho mã săn mối đe dọa cỡ lớn thành một hệ thống nhỏ gọn, tích hợp PEAK Assistant của Cisco Talos cho pha Prepare, giữ pha Execute tất định trên telemetry, và bổ sung pha Act dưới dạng khuyến nghị có xếp hạng để người săn quyết định. Các mục tiêu đề ra ở mục 1.3 được đánh giá như sau.
 
-- **Làm gọn kho:** mã nguồn giảm từ khoảng 36.400 xuống khoảng 9.400 dòng (gồm khoảng 2.300 dòng của luồng Prepare-only), số tệp kiểm thử từ khoảng 80 xuống 18 (364 bài, đều đạt; adapter Splunk khoảng 2.300 dòng cùng tám bài kiểm thử Splunk thật đã gỡ khỏi nhánh chính, còn ở commit `4dace56`), bảo toàn khả năng khôi phục qua thẻ `v6-engine-final`.
+- **Làm gọn kho:** mã nguồn giảm từ khoảng 36.400 xuống khoảng 9.400 dòng (gồm khoảng 2.300 dòng của luồng Prepare-only), số tệp kiểm thử từ khoảng 80 xuống 18 (369 bài, đều đạt; adapter Splunk khoảng 2.300 dòng cùng tám bài kiểm thử Splunk thật đã gỡ khỏi nhánh chính, còn ở commit `4dace56`), bảo toàn khả năng khôi phục qua thẻ `v6-engine-final`.
 - **Tích hợp PEAK Assistant:** cầu nối `prepare.py` gọi `able_table` và `plan_hunt`, chạy thành công trên cả bốn PoC với hai cấu hình LLM khác nhau, có gọi lại có backoff và quay về chế độ không LLM khi lỗi.
 - **Khuyến nghị hỗ trợ quyết định:** năm loại khuyến nghị, độ tin cậy, lý do, giới hạn, lựa chọn xếp hạng, câu hỏi và rủi ro; mọi khuyến nghị có `decision_required = true`.
 - **LLM tuỳ chọn:** hệ thống chạy trọn vẹn với `--offline` hoặc khi `.env` chưa điền, có kiểm thử riêng, và có thể chọn mô hình miễn phí qua `--model`; một mô hình miễn phí (`nvidia/nemotron-3-super-120b-a12b:free`) đã chạy hết bốn PoC cho cùng khuyến nghị như mô hình trả phí.
@@ -17,7 +17,7 @@
 
 ## 9.2. Hạn chế còn lại
 
-Tóm tắt những điều chưa làm hoặc chưa kiểm chứng (chi tiết ở các mục 7.9, 7.11 và 8.3): chưa chạy trên Splunk thật (kể cả các thay đổi truy xuất mới và mọi truy vấn của kế hoạch Prepare-only); vòng `verify` chưa nhận kết quả thật của một đội thực thi; chưa thử tác tử nghiên cứu `--research`; độ phủ mới liệt kê loại sự kiện chứ chưa tự đối chiếu với predicate; phạm vi host vẫn suy ra từ văn xuôi bằng heuristic; số khớp khi quét chạm trần chỉ là cận dưới; chi phí token của PEAK chưa đo; recall chỉ đo được một pha tấn công; judge chưa được hiệu chỉnh trên dữ liệu có nhãn. Riêng harness: bộ đánh giá 11/11 là baseline **trước** grounding, chưa chạy lại vì hết credit API; bộ injection chưa chạy live; redaction chưa phủ chuỗi tự do; chưa có cổng duyệt chặn và chưa sinh sản phẩm của pha Act.
+Tóm tắt những điều chưa làm hoặc chưa kiểm chứng (chi tiết ở các mục 7.9, 7.11 và 8.3): chưa chạy trên Splunk thật (kể cả các thay đổi truy xuất mới và mọi truy vấn của kế hoạch Prepare-only); vòng `verify` chưa nhận kết quả thật của một đội thực thi; chưa thử tác tử nghiên cứu `--research`; độ phủ mới liệt kê loại sự kiện chứ chưa tự đối chiếu với predicate; phạm vi host vẫn suy ra từ văn xuôi bằng heuristic; số khớp khi quét chạm trần chỉ là cận dưới; chi phí token của PEAK mới đo cho một hunt `hypothesis`; recall chỉ đo được một pha tấn công; judge chưa được hiệu chỉnh trên dữ liệu có nhãn. Riêng harness: mẫu 11/11 ngày 2026-12-08 là một mẫu tươi, hai mẫu khác cùng ngày được 10/11, nên chưa phải tỉ lệ ổn định; bộ injection mới chạy live 1/1; redaction chưa phủ chuỗi tự do; chưa có cổng duyệt chặn, và hunt PEAK mới chạy `hypothesis`.
 
 ## 9.3. Hướng phát triển
 
