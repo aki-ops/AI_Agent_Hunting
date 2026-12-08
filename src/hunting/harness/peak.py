@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from hunting.harness.loop import SYSTEM as BASE_SYSTEM
-from hunting.harness.loop import Harness, Tool, _extract_json
+from hunting.harness.loop import Harness, HarnessError, Tool, _extract_json
 
 
 class Phase(str, Enum):
@@ -94,6 +94,26 @@ def _bool(value: Any) -> str | None:
     return None if isinstance(value, bool) else "must be true or false"
 
 
+def _nonneg_int(value: Any) -> str | None:
+    return None if isinstance(value, int) and value >= 0 else "must be an integer >= 0"
+
+
+# The step prompt must say what shape a field takes. A model told only "systems" writes a sentence, and the
+# artifact is then rejected for not being a list even though nothing told it to send one.
+_FIELD_HINTS: dict[Callable[[Any], str | None], str] = {
+    _str: "non-empty string",
+    _text: "string",
+    _list: "list",
+    _nonempty_list: "non-empty list",
+    _bool: "true or false",
+    _nonneg_int: "integer >= 0",
+}
+
+
+def _field_hint(check: Callable[[Any], str | None]) -> str:
+    return _FIELD_HINTS.get(check) or getattr(check, "hint", "required")
+
+
 def _one_of(*allowed: str) -> Callable[[Any], str | None]:
     allowed_lower = {name.lower() for name in allowed}
 
@@ -102,6 +122,7 @@ def _one_of(*allowed: str) -> Callable[[Any], str | None]:
             return "must be one of: " + ", ".join(allowed)
         return None
 
+    check.hint = "one of: " + ", ".join(allowed)  # type: ignore[attr-defined]
     return check
 
 
@@ -153,7 +174,7 @@ def _gather() -> StepSpec:
         PeakStep.GATHER_DATA, Phase.EXECUTE,
         "Run the planned queries with the tools. Adjust a filter when a result is empty instead of concluding "
         "from the empty result alone.",
-        {"summary": _str, "row_count": lambda v: None if isinstance(v, int) and v >= 0 else "must be an integer >= 0"},
+        {"summary": _str, "row_count": _nonneg_int},
         tools=_DATA_TOOLS, max_steps=4,
     )
 
@@ -284,7 +305,7 @@ _PLANS: dict[HuntType, tuple[StepSpec, ...]] = {
                  {"changes": _nonempty_list, "reason": _str}, optional=True),
         StepSpec(PeakStep.APPLY_MODEL, Phase.EXECUTE,
                  "Apply the model with the tools and report the top outliers with the rows that support them.",
-                 {"scored_rows": lambda v: None if isinstance(v, int) and v >= 0 else "must be an integer >= 0",
+                 {"scored_rows": _nonneg_int,
                   "top_outliers": _list}, tools=_READ_TOOLS, max_steps=4),
         _analyze(),
         _escalate(),
@@ -379,6 +400,33 @@ class PeakResult:
         }
 
 
+def _artifact_text(artifacts: dict[str, Any], limit: int = 6000, cap: int = 2000) -> str:
+    """Render the knowledge so far, keeping the newest steps when the prompt budget is tight.
+
+    Cutting the JSON at a fixed offset kept the oldest artifacts and dropped the analysis, so a late step
+    (escalate, document) reasoned without the evidence and contradicted it. Newest wins; each artifact is
+    capped so one long plan cannot crowd out every later step.
+    """
+    if not artifacts:
+        return "(none yet)"
+    parts: list[str] = []
+    for name, value in artifacts.items():
+        body = json.dumps(value, ensure_ascii=False, default=str)
+        if len(body) > cap:
+            body = body[:cap] + " ...(truncated)"
+        parts.append(f"## {name}\n{body}")
+    kept: list[str] = []
+    used = 0
+    for part in reversed(parts):
+        if used + len(part) + 2 > limit:
+            break
+        kept.append(part)
+        used += len(part) + 2
+    omitted = len(parts) - len(kept)
+    head = f"({omitted} earlier step(s) omitted to fit this prompt)\n\n" if omitted else ""
+    return head + "\n\n".join(reversed(kept))
+
+
 class PeakHarness:
     """Run a hunting question through the PEAK steps, one bounded harness run per step."""
 
@@ -436,7 +484,7 @@ class PeakHarness:
 
     # -- prompt -----------------------------------------------------------------------------
     def _system(self, spec: StepSpec) -> str:
-        fields = ", ".join(f'"{name}"' for name in spec.fields)
+        fields = ", ".join(f'"{name}" ({_field_hint(check)})' for name, check in spec.fields.items())
         tools = ", ".join(spec.tools) if spec.tools else "none"
         gate = (" A person reviews this artifact before the hunt continues; make it checkable."
                 if spec.gated else "")
@@ -452,9 +500,7 @@ class PeakHarness:
         )
 
     def _task(self, spec: StepSpec, question: str, artifacts: dict[str, Any]) -> str:
-        prior = json.dumps(artifacts, ensure_ascii=False, default=str) if artifacts else "(none yet)"
-        if len(prior) > 6000:
-            prior = prior[:6000] + " ...(truncated)"
+        prior = _artifact_text(artifacts)
         return (
             f"HUNT QUESTION\n{question.strip()}\n\n"
             f"PEAK ARTIFACTS SO FAR (knowledge from earlier steps)\n{prior}\n\n"
@@ -484,8 +530,12 @@ class PeakHarness:
                 trace_file=self.trace_file, tool_timeout_s=self.tool_timeout_s,
                 require_grounding=bool(spec.tools), budget_error=self.budget_error,
             )
-            result = harness.run(task + (f"\n\nYOUR LAST ATTEMPT WAS REJECTED: {'; '.join(problems)}"
-                                         if problems else ""))
+            try:
+                result = harness.run(task + (f"\n\nYOUR LAST ATTEMPT WAS REJECTED: {'; '.join(problems)}"
+                                             if problems else ""))
+            except HarnessError as exc:  # one step that cannot answer must not kill the hunt
+                problems = [f"the step did not produce a usable reply: {exc}"]
+                continue
             turns += len(result.steps)
             if result.stopped != "final":
                 problems = [f"the step did not end with a final answer ({result.stopped})"]

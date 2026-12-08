@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from hunting.harness import Decision, HuntType, PeakHarness, Tool, parse_hunt_type, plan_for, validate_artifact
+from hunting.harness.peak import _artifact_text
 
 TOOLS = [
     Tool("describe_data", "Describe the local telemetry.", {}, lambda args: "events: process, dns"),
@@ -87,6 +88,28 @@ class Scripted:
 
 def _scripted(table: dict[str, dict]) -> Scripted:
     return Scripted({name: [artifact] for name, artifact in table.items()})
+
+
+class BrokenStep(Scripted):
+    """Answers most steps but never a usable reply at one named step (the harness must survive that)."""
+
+    def __init__(self, table: dict[str, dict], broken: str) -> None:
+        super().__init__({name: [artifact] for name, artifact in table.items()})
+        self.broken = broken
+
+    def __call__(self, prompt: str, max_tokens: int = 0, system: str | None = None) -> str:
+        if f"PEAK STEP: {self.broken}" in prompt:
+            self.calls += 1
+            return "this is not a JSON step"
+        return super().__call__(prompt, max_tokens, system)
+
+
+def test_a_step_that_cannot_answer_is_recorded_and_the_hunt_continues():
+    """A grounding/parse failure inside one step used to escape as HarnessError and kill the whole hunt."""
+    result = PeakHarness(BrokenStep(HYPOTHESIS, "plan"), TOOLS).run("q")
+    assert result.errors["plan"][0].startswith("the step did not produce a usable reply")
+    assert "gather_data" in result.artifacts
+    assert result.complete is False
 
 
 def test_a_hypothesis_hunt_walks_every_peak_step_and_leaves_deliverables(tmp_path: Path):
@@ -228,6 +251,33 @@ def test_the_act_phase_exists_for_every_hunt_type():
         phases = [spec.phase.value for spec in plan_for(hunt)]
         assert phases[0] == "prepare" and phases[-1] == "act"
         assert "document_findings" in {spec.step.value for spec in plan_for(hunt)}
+
+
+def test_each_step_prompt_states_the_artifact_field_types():
+    """A model told only "systems" writes a sentence; then the artifact is rejected for not being a list."""
+    harness = PeakHarness(_scripted({}), TOOLS)
+    scope = next(spec for spec in plan_for(HuntType.HYPOTHESIS) if spec.step.value == "scope_hunt")
+    prompt = harness._system(scope)
+    assert '"systems" (non-empty list)' in prompt
+    assert '"able" (non-empty string)' in prompt
+
+
+def test_knowledge_keeps_the_newest_artifacts_when_the_prompt_is_tight():
+    """The old fixed-offset cut kept the earliest steps and dropped the analysis late steps need."""
+    artifacts = {f"step_{i}": {"summary": "x" * 600} for i in range(12)}
+    text = _artifact_text(artifacts, limit=3000, cap=800)
+    assert "step_11" in text and "step_0" not in text
+    assert text.startswith("(") and len(text) <= 3100
+
+
+def test_one_long_artifact_does_not_crowd_out_the_later_analysis():
+    artifacts = {
+        "plan": {"queries": ["q" * 5000]},
+        "gather_data": {"summary": "22150 rows"},
+        "analyze": {"verdict": "malicious", "summary": "acunetix then joomla"},
+    }
+    text = _artifact_text(artifacts)
+    assert "acunetix then joomla" in text
 
 
 def test_a_hunt_with_a_hole_is_not_reported_as_complete():
