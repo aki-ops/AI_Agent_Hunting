@@ -493,7 +493,13 @@ class PeakLlm:
         outbound = self.redactor.mask(prompt) if self.redactor else prompt
         outbound_system = self.redactor.mask(system) if (self.redactor and system) else system
         started = time.monotonic()
-        key = self._cache_key(outbound, outbound_system, max_tokens)
+        if self.redactor is not None:
+            # The masked prompt no longer says which real values it stands for: two different hosts both
+            # become <HOST_1>. Keying on it alone would let one task's cached answer be replayed for
+            # another host, then unmasked into the wrong name. Key on the real prompt and the mapping.
+            key = self._cache_key(prompt + "\x00" + self.redactor.fingerprint(), system, max_tokens)
+        else:
+            key = self._cache_key(outbound, outbound_system, max_tokens)
         cached = self._cache_read(key)
         if cached is not None:
             METER.check()  # a hit is still charged: repeating a prompt must not dodge the budget

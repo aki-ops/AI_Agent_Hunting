@@ -22,6 +22,7 @@ What it covers, and what it does not:
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from typing import Any, Iterable
@@ -150,6 +151,18 @@ class Redactor:
     @property
     def size(self) -> int:
         return len(self._token_for)
+
+    def fingerprint(self) -> str:
+        """A short digest of token -> real value.
+
+        A masked prompt hides which real value it stands for: two different hosts both become ``<HOST_1>``.
+        Anything that reuses a masked answer across runs (the completion cache) must key on this digest too,
+        or one task's answer could be replayed for another host.
+        """
+        if not self._real_for:
+            return ""
+        payload = "\n".join(f"{token}={value}" for token, value in sorted(self._real_for.items()))
+        return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:12]
 
 
 class RedactingAdapter:

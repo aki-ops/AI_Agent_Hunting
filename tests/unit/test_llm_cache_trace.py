@@ -10,6 +10,7 @@ import pytest
 
 from hunting import llm as llm_mod
 from hunting.llm import METER, LlmSettings, PeakLlm, TokenBudgetExceeded
+from hunting.redact import Redactor
 
 
 def _settings(**over) -> LlmSettings:
@@ -104,6 +105,28 @@ def test_the_cache_can_be_switched_off(monkeypatch, tmp_path: Path):
     llm("hello")
     llm("hello")
     assert seen == ["hello", "hello"] and llm.cache_hits == 0 and not (tmp_path / "cache").exists()
+
+
+def test_redaction_does_not_let_one_task_reuse_another_hosts_answer(monkeypatch, tmp_path: Path):
+    """Two hosts mask to the same <IP_1>, so a cache keyed on the masked prompt would cross the wires."""
+    seen: list[str] = []
+
+    async def fake_ask(self, prompt, system):
+        seen.append(prompt)
+        return '{"thought": "ok"}'
+
+    monkeypatch.setattr(PeakLlm, "_ask", fake_ask)
+    first = PeakLlm(_settings(), tmp_path / "model_config.json", redactor=Redactor())
+    first("was 10.0.0.1 attacked?")
+    second = PeakLlm(_settings(), tmp_path / "model_config.json", redactor=Redactor())
+    second("was 10.0.0.2 attacked?")
+
+    assert seen == ["was <IP_1> attacked?", "was <IP_1> attacked?"]  # the provider sees the same text
+    assert second.cache_hits == 0  # and the second host is still asked about
+
+    again = PeakLlm(_settings(), tmp_path / "model_config.json", redactor=first.redactor)
+    again("was 10.0.0.1 attacked?")
+    assert again.cache_hits == 1  # the same mapping may reuse its own answer
 
 
 def test_a_cache_hit_still_counts_tokens_for_the_budget(monkeypatch, tmp_path: Path):
