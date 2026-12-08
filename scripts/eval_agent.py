@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -36,10 +37,15 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--deadline", type=float, default=180.0, help="seconds for the whole task [default: 180]")
     p.add_argument("--no-grounding", dest="require_grounding", action="store_false", default=True,
                    help="do not require citations in general; tasks with require_grounding still fail (not recommended)")
+    p.add_argument("--cache", action="store_true",
+                   help="reuse completions cached by an earlier run; the default is a fresh sample, because a replay "
+                        "of an old answer is not evidence about the model as it is configured today")
     p.add_argument("--env", default=".env")
     p.add_argument("--model", help="override LLM_MODEL")
     p.add_argument("--out", default="artifacts/eval")
     args = p.parse_args(argv)
+    if not args.cache:  # a scored run must be an independent sample, not a replay of the last one
+        os.environ["LLM_CACHE"] = "0"
 
     tasks = load_tasks(args.tasks)
     if args.limit:

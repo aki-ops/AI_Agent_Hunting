@@ -115,6 +115,13 @@ def test_select_rows_reports_a_bad_clause_as_a_value_error(adapter: CdbAdapter):
         adapter.select_rows("no_such_column = 1", 10)
 
 
+def test_describe_data_gives_the_timestamp_shape_a_filter_must_use(adapter: CdbAdapter):
+    """Timestamps carry a `T` and a `Z`; a space-separated bound silently matches nothing, so say the shape."""
+    described = adapter.describe_data()
+    assert "2016-08-10T21:36:45Z" in described
+    assert "timestamp >= '2016-08-10T21:36:00Z'" in described
+
+
 def test_describe_data_lists_exactly_the_columns_select_rows_returns(adapter: CdbAdapter):
     """The advertised columns and the returned rows cannot drift apart (the model can filter on what it can see)."""
     described = next(line for line in adapter.describe_data().splitlines() if line.startswith("Columns:"))
@@ -132,6 +139,7 @@ def test_the_tools_describe_before_querying(adapter: CdbAdapter):
     tools = {t.name: t for t in telemetry_tools(adapter)}
     assert list(tools) == ["describe_data", "query_events", "count_events"]
     assert "process" in tools["describe_data"].run({})
+    assert "2016-08-10T21:36:00Z" in tools["query_events"].description
     out = tools["query_events"].run({"where": "1=1", "limit": 5})
     assert out["rows"] == 2 and "empty means no row matched" in out["note"]
     counted = tools["count_events"].run({"where": "1=1", "group_by": "event_id"})

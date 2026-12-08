@@ -914,6 +914,8 @@ class CdbAdapter:
             f"Columns: {', '.join(self._AGENT_COLUMNS)}.",
             "Every row returned by `query_events` carries exactly these fields; filter on them with SQL WHERE syntax.",
             "Field matching is literal (EQUALS / CONTAINS / STARTS_WITH / ENDS_WITH / MATCHES / EXISTS).",
+            "`timestamp` is an ISO-8601 UTC string with a `T` and a trailing `Z` (`2016-08-10T21:36:45Z`); keep that shape "
+            "when comparing a time, e.g. `timestamp >= '2016-08-10T21:36:00Z' AND timestamp < '2016-08-10T22:00:00Z'`.",
             "Web requests store the site in `domain` and the text `site=<host> uri=<path>` in `cmdline`; auth rows keep text such as `Logon Success user=.. ip=..` in `cmdline` and the outcome in `action`.",
             "",
             "| native_type | event_id | rows | first | last |",

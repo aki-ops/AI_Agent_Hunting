@@ -76,7 +76,8 @@ def telemetry_tools(source: RowSource) -> list[Tool]:
             name="query_events",
             description=(
                 "Read-only rows from the local events table. Use SQL WHERE syntax over the columns describe_data shows "
-                "(e.g. image=\"powershell.exe\", domain LIKE '%example%', timestamp >= '2016-08-10'). "
+                "(e.g. image=\"powershell.exe\", domain LIKE '%example%', timestamp >= '2016-08-10T21:36:00Z'). "
+                "Timestamps are ISO-8601 strings; keep the `T` when you include a time. "
                 "One predicate only: no semicolons and no UNION/INTERSECT/EXCEPT."
             ),
             parameters={
