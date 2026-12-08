@@ -15,7 +15,6 @@ Knowledge is treated the way PEAK describes it: not a fourth phase, but somethin
 from __future__ import annotations
 
 import json
-import re
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
@@ -331,17 +330,27 @@ class Decision:
     decision: str = "approved"  # approved | edited | rejected
     artifact: dict[str, Any] | None = None
     note: str = ""
+    reviewer: str = ""  # who made the decision; a gate nobody signed is not a gate
 
 
 @dataclass
 class PeakResult:
     hunt_type: str
-    stopped: str  # complete | paused | max_steps | llm_error
+    stopped: str  # complete | paused; a step that failed is listed in errors, and complete is then False
     artifacts: dict[str, dict[str, Any]] = field(default_factory=dict)
     reviews: dict[str, dict[str, Any]] = field(default_factory=dict)
     errors: dict[str, list[str]] = field(default_factory=dict)
     skipped: list[str] = field(default_factory=list)
     turns: int = 0
+
+    @property
+    def complete(self) -> bool:
+        """A hunt is only complete when every step left an artifact.
+
+        A step that never validated is a hole in the record (a missing plan is not a clean plan), so the
+        process is allowed to finish, but it must not report itself as a finished hunt.
+        """
+        return self.stopped == "complete" and not self.errors
 
     def deliverables(self) -> dict[str, Any]:
         """The four things PEAK says a hunt must leave behind, plus the escalation when there is one."""
@@ -364,13 +373,10 @@ class PeakResult:
 
     def to_dict(self) -> dict[str, Any]:
         return {
-            "hunt_type": self.hunt_type, "stopped": self.stopped, "turns": self.turns,
+            "hunt_type": self.hunt_type, "stopped": self.stopped, "complete": self.complete, "turns": self.turns,
             "skipped": self.skipped, "artifacts": self.artifacts, "reviews": self.reviews,
             "errors": self.errors, "deliverables": self.deliverables(),
         }
-
-
-_STEP_BANNER = re.compile(r"PEAK STEP: ([a-z_]+)")
 
 
 class PeakHarness:
@@ -516,7 +522,8 @@ class PeakHarness:
 
             if artifact is not None and spec.gated and self.approve is not None:
                 decision = self.approve(spec, artifact)
-                review.update({"decision": decision.decision, "note": decision.note})
+                review.update({"decision": decision.decision, "note": decision.note,
+                               "reviewer": decision.reviewer})
                 if decision.decision == "rejected":
                     # one more attempt with the reason a person gave, then record what we have
                     artifact, problems, turns = self._run_step(

@@ -186,16 +186,24 @@ def _write_run(
     return payload
 
 
-def _finished_row(directory: Path, task_id: str) -> dict[str, Any] | None:
-    """A batch task that already ended with a final answer, read back from its result.json."""
+def _finished_row(directory: Path, task_id: str, done: str = "final") -> dict[str, Any] | None:
+    """A batch task that already ended, read back from its result.json.
+
+    ``done`` is ``final`` for one free-form run and ``complete`` for a PEAK hunt, so ``--resume`` skips
+    finished work in both modes instead of walking a finished hunt again.
+    """
     try:
         payload = json.loads((directory / "result.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    if payload.get("stopped") != "final":
+    if payload.get("stopped") != done:
         return None
-    return {"id": task_id, "stopped": "final", "steps": len(payload.get("steps") or []),
-            "tokens": (payload.get("llm") or {}).get("tokens", 0), "answer": payload.get("answer") or ""}
+    if done == "complete" and not payload.get("complete", False):
+        return None  # a hunt with a hole is worth running again, not skipping
+    steps = len(payload.get("steps") or []) if done == "final" else int(payload.get("turns") or 0)
+    answer = payload.get("answer") if done == "final" else ", ".join(payload.get("deliverables") or {})
+    return {"id": task_id, "stopped": done, "steps": steps,
+            "tokens": (payload.get("llm") or {}).get("tokens", 0), "answer": answer or ""}
 
 
 def _summary(rows: list[dict[str, Any]], model: str) -> str:
@@ -352,7 +360,7 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print("[i] advisory: each gated artifact needs a person. Record it with "
                   "--reviewer NAME --decision accepted|rejected|needs_more")
-        return 0 if result.stopped == "complete" else 6
+        return 0 if result.complete else 6
 
     if not batch:
         try:
@@ -378,16 +386,17 @@ def main(argv: list[str] | None = None) -> int:
     for task_id, question in batch:
         directory = out / task_id
         if args.resume:
-            done = _finished_row(directory, task_id)
+            done = _finished_row(directory, task_id, "complete" if args.peak else "final")
             if done is not None:
                 rows.append(done)
                 print(f"[=] {task_id}: already finished ({done['stopped']}), skipped")
                 continue
         if args.peak:
             result, usage = run_peak_one(directory, question)
-            rows.append({"id": task_id, "stopped": result.stopped, "steps": result.turns,
+            stopped = result.stopped if result.complete else "incomplete"
+            rows.append({"id": task_id, "stopped": stopped, "steps": result.turns,
                          "tokens": usage["tokens"], "answer": ", ".join(result.deliverables())})
-            print(f"[+] {task_id}: {result.stopped}, {len(result.artifacts)} artifact(s), "
+            print(f"[+] {task_id}: {stopped}, {len(result.artifacts)} artifact(s), "
                   f"{usage['tokens']:,} tokens")
             continue
         try:

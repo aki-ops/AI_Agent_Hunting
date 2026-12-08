@@ -228,3 +228,59 @@ def test_the_act_phase_exists_for_every_hunt_type():
         phases = [spec.phase.value for spec in plan_for(hunt)]
         assert phases[0] == "prepare" and phases[-1] == "act"
         assert "document_findings" in {spec.step.value for spec in plan_for(hunt)}
+
+
+def test_a_hunt_with_a_hole_is_not_reported_as_complete():
+    """The process may finish after a bad step, but it must not call that hunt complete."""
+    table = {**HYPOTHESIS, "plan": {"queries": []}}
+    result = PeakHarness(_scripted(table), TOOLS).run("q")
+    assert result.stopped == "complete" and result.errors
+    assert result.complete is False and result.to_dict()["complete"] is False
+
+    whole = PeakHarness(_scripted(HYPOTHESIS), TOOLS).run("q")
+    assert whole.complete is True and whole.to_dict()["complete"] is True
+
+
+def test_the_person_who_signed_a_gate_is_recorded():
+    def approve(spec, artifact):
+        return Decision("approved", note="ok", reviewer="alice")
+
+    result = PeakHarness(_scripted(HYPOTHESIS), TOOLS, approve=approve).run("q")
+    review = result.artifacts["generate_hypothesis"]["_meta"]["review"]
+    assert review["decision"] == "approved" and review["reviewer"] == "alice"
+
+
+def test_the_agent_command_fails_when_a_peak_step_left_no_artifact(tmp_path: Path, monkeypatch):
+    from hunting import agent_cli
+    from hunting.adapters.cdb_adapter import CdbAdapter
+
+    db_path = tmp_path / "x.sqlite"
+    db = CdbAdapter(str(db_path))
+    db.insert_events([{"timestamp": "2016-08-10T21:36:00Z", "native_type": "process", "event_id": "1",
+                       "host": "ws01", "user": "bob", "image": "powershell.exe", "cmdline": "powershell -enc AAA"}])
+    monkeypatch.setattr(agent_cli, "CdbAdapter", lambda *args, **kwargs: db)
+    monkeypatch.setattr(agent_cli, "build_llm", lambda *args, **kwargs: _scripted({**HYPOTHESIS, "plan": {}}))
+
+    out = tmp_path / "run"
+    code = agent_cli.main(["--peak", "--task", "q", "--db", str(db_path), "--out", str(out)])
+    assert code == 6  # an incomplete hunt is not a success
+    payload = json.loads((out / "result.json").read_text(encoding="utf-8"))
+    assert payload["complete"] is False and "plan" in payload["errors"]
+
+
+def test_resume_skips_a_hunt_that_already_completed(tmp_path: Path):
+    from hunting.agent_cli import _finished_row
+
+    directory = tmp_path / "task"
+    directory.mkdir()
+    (directory / "result.json").write_text(json.dumps({
+        "stopped": "complete", "complete": True, "turns": 9,
+        "deliverables": {"detections": []}, "llm": {"tokens": 123},
+    }), encoding="utf-8")
+    assert _finished_row(directory, "task", "complete")["tokens"] == 123
+    assert _finished_row(directory, "task", "final") is None  # a PEAK result is not a free-form final
+
+    (directory / "result.json").write_text(json.dumps({
+        "stopped": "complete", "complete": False, "turns": 9, "errors": {"plan": ["missing"]},
+    }), encoding="utf-8")
+    assert _finished_row(directory, "task", "complete") is None  # a hole is worth re-running
