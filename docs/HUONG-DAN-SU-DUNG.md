@@ -15,7 +15,7 @@ cp .env.example .env              # rồi điền LLM_ENDPOINT, LLM_API_KEY, LLM
 Kiểm tra môi trường:
 
 ```bash
-.venv\Scripts\python.exe -m pytest tests -q     # kỳ vọng: 359 passed
+.venv\Scripts\python.exe -m pytest tests -q     # kỳ vọng: 364 passed
 .venv\Scripts\python.exe -m ruff check .
 ```
 
@@ -161,11 +161,11 @@ Ba tool model có thể gọi: `describe_data` (loại sự kiện, số dòng, 
 
 `--peak` biến một lượt thành chuỗi bước PEAK: `prepare` (chọn chủ đề / giả thuyết / phạm vi / kế hoạch) → `execute` (lấy dữ liệu, phân tích, tinh chỉnh, escalate) → `act` (lưu, tài liệu, detection, backlog, thông báo). Mỗi bước có schema artifact riêng; artifact sai hợp đồng được gửi lại sửa một lần, vẫn sai thì ghi vào `errors` và **cuộc săn vẫn đi tiếp**. Bước có cổng (`generate_hypothesis`, `scope_hunt`, `plan`, `analyze`, `create_detections`, `document_findings`, ...) mang `_meta.review.required = true` để người đọc biết chỗ phải quyết.
 
-Điểm dừng hợp lệ: `complete` (hết các bước), `paused` (dừng ở `--stop-after`), `llm_error`. `result.json` có `artifacts`, `reviews`, `errors`, `deliverables`; `act/` giữ tài liệu săn và detection dạng JSON.
+Điểm dừng: `complete` (đã đi hết các bước) và `paused` (dừng ở `--stop-after`; `--resume` đi tiếp từ con trỏ). Một bước không ra được artifact (LLM lỗi, hết ngân sách, hết `max_steps`, hoặc sai schema hai lần) được ghi vào `errors` và cuộc săn vẫn đi tiếp — nhưng `result.json` đặt `complete = false`, vì một bước thiếu artifact là lỗ hổng trong hồ sơ chứ không phải "sạch". `result.json` có `artifacts`, `reviews`, `errors`, `deliverables`; `act/` giữ tài liệu săn và detection dạng JSON. Khi chạy qua API với `PeakHarness(approve=...)`, quyết định ở cổng ghi kèm người ký (`_meta.review.reviewer`).
 
 Kỳ vọng của một lượt tốt: model xem dữ liệu → query → **đổi cách lọc khi rỗng** → trả lời kèm `evidence` (`obs_id` + `quote` nằm trong quan sát). `check_grounding` từ chối `final` không có bằng chứng khi đã có quan sát, hoặc có `quote` bịa; model được gửi lại sửa. Số trong `final` không tìm thấy trong quan sát được ghi vào `grounding.numbers_unverified` và cảnh báo trong transcript, nhưng **không chặn** (số làm tròn hoặc tính ra vẫn có thể đúng). Nếu chạm `max_steps`, `stopped=max_steps` và `answer` là suy nghĩ cuối (chưa phải kết luận). Quan sát tool được bọc trong `<untrusted_observation>` và `SYSTEM` đi qua `system=`, không nhét vào user prompt.
 
-Mã thoát: `0` có kết luận (`final`), `6` hết bước / hết ngân sách / hết `--deadline` (có transcript nhưng chưa có kết luận), `2` thiếu CDB, `3` không dựng được LLM, `4` model không trả lời hợp lệ sau số lần sửa.
+Mã thoát: `0` có kết luận (`final`, hoặc `complete` với `--peak`), `6` hết bước / hết ngân sách / hết `--deadline` / hunt còn bước thiếu artifact (có transcript nhưng chưa có kết luận), `2` thiếu CDB, `3` không dựng được LLM, `4` model không trả lời hợp lệ sau số lần sửa.
 
 Còn thiếu so với “đầy đủ” (báo cáo mục 7): tool không phải SQLite có thể vẫn chạy nền nếu không có hook `cancel`; số trong câu trả lời mới được **cảnh báo** chứ chưa chặn; bộ đánh giá mới có 11 task/1 bộ dữ liệu. Kết luận của `agent` là **advisory**, luôn cần người đọc transcript.
 
@@ -291,7 +291,8 @@ Dữ liệu: `data/botsv1_eval.sqlite` (git-ignored). Dựng lại bằng `scrip
 | `test_conformance.py` | 20 quy tắc + fuzz `verify` |
 | `test_core_coverage.py` | đuôi tệp lạ, tiến trình con tuỳ biến, `families.yaml` |
 | `test_llm_ops.py` | fallback, key pool, judge votes, chu kỳ PEAK; redactor (host/user/IP/email/IPv6/MAC, domain tùy chọn) |
-| `test_llm_cache_trace.py` | cache completion + trace |
+| `test_llm_cache_trace.py` | cache completion + trace; cache khoá theo prompt thật khi đang che dữ liệu |
+| `test_peak_harness.py` | quy trình PEAK: 3 hunt type, schema artifact, cổng duyệt, `--stop-after`/resume, deliverable pha Act, hunt thiếu artifact không tính là xong |
 | `test_harness.py` | vòng harness, sửa lời gọi, tool lỗi, trace |
 | `test_agent_and_conventions.py` | một nguồn từ vựng, ghi chú khi cắt, `select_rows` chỉ đọc, `count_events` đếm/nhóm và allowlist, lệnh `agent` |
 | `test_agent_eval.py` | đọc/kiểm task file, chấm điểm, `must_observe`/`must_call`/`must_filter`/`must_not_contain`/`must_not_start_with`/`require_grounding`, tổng kết, đo token mỗi task |

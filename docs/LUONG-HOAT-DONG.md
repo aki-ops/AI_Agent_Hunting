@@ -185,7 +185,7 @@ flowchart TD
 | `results/` | kết quả đã kiểm chứng, đưa vào báo cáo |
 | `artifacts/` | đầu ra chạy (git-ignored): `plans/`, `runs/`, `.cache/intel`, `.cache/llm`, `traces/` |
 | `data/` | SQLite lớn (git-ignored) |
-| `tests/unit/` | 359 test (18 tệp); xem bảng nhóm test trong `HUONG-DAN-SU-DUNG.md` |
+| `tests/unit/` | 364 test (18 tệp); xem bảng nhóm test trong `HUONG-DAN-SU-DUNG.md` |
 | `docs/thesis/` | luận văn (chương md + script dựng docx/pdf) |
 
 ## 8. Muốn sửa X thì vào đâu

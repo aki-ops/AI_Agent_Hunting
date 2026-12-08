@@ -2,7 +2,7 @@
 
 - **Trạng thái:** báo cáo hợp nhất (thay cho các bản rời trước đây)
 - **Nhánh:** `huy` · **Ngày:** 2026-12-04
-- **Kiểm thử tại thời điểm viết:** `pytest tests -q` → **359 passed** (18 tệp), `ruff check` sạch
+- **Kiểm thử tại thời điểm viết:** `pytest tests -q` → **364 passed** (18 tệp), `ruff check` sạch
 - **Tài liệu liên quan:** [`HUONG-DAN-SU-DUNG.md`](HUONG-DAN-SU-DUNG.md) (cách chạy), [`LUONG-HOAT-DONG.md`](LUONG-HOAT-DONG.md) (luồng + vị trí mã)
 
 ## 0. Quy ước trung thực
@@ -269,12 +269,12 @@ Thang này đo **harness**, không đo năng lực săn tìm mối đe dọa; d�
 | 15 | Người trong vòng lặp (agent) | Đủ | `--reviewer/--decision/--decision-note` → khối `human_review` trong `result.json`; mặc định in nhắc "advisory, a person decides" | — |
 | 16 | Đánh giá hành vi | Đủ (H6) | `eval/agent-tasks.jsonl` (11 task), `eval/injection-tasks.jsonl` + `scripts/make_injection_db.py`, `scripts/eval_agent.py`; task có `must_observe`/`must_call`/`must_filter`/`must_not_contain`/`must_not_start_with`/`require_grounding`, grounding mặc định, deadline, task lỗi không dừng cả bộ; baseline **11/11**, 3,09 bước, 4.982 token/task ở `results/agent-eval-2026-12-01/` | baseline đo trước grounding; chưa chạy lại được vì `402` hết credit; mẫu còn nhỏ, một bộ dữ liệu |
 | 17 | Nền tảng chỉ đọc thật (không chỉ nhãn) | Đủ | `CdbAdapter(read_only=True)`: `mode=ro`, `PRAGMA query_only`, `set_authorizer` chỉ cho bảng `events`; `select_rows`/`count_events` chặn `UNION`/`INTERSECT`/`EXCEPT` và câu lệnh thứ hai; timeout gọi `interrupt()` | query rất nặng vẫn tốn CPU cho tới khi SQLite nhận interrupt |
-| 18 | Che dữ liệu trước khi gửi LLM | Đủ | `agent_cli` bọc `RedactingAdapter`; `identity_values()` học host/user (và domain khi bật) trước prompt đầu; hook `select_rows` học thêm; `PeakLlm` mask prompt và unmask reply; mask IPv4/IPv6/email/MAC trong mọi text | không che mọi free text/file path chưa học; domain chỉ che khi `--redact-domains`; `--redact` thêm ~3s khởi động trên CDB 4,4M dòng |
+| 18 | Che dữ liệu trước khi gửi LLM | Đủ | `agent_cli` bọc `RedactingAdapter`; `identity_values()` học host/user (và domain khi bật) trước prompt đầu; hook `select_rows` học thêm; `PeakLlm` mask prompt và unmask reply; mask IPv4/IPv6/email/MAC trong mọi text; cache completion khoá theo prompt thật + `Redactor.fingerprint()`, nên hai host cùng mask thành `<IP_1>` không dùng chung câu trả lời | không che mọi free text/file path chưa học; domain chỉ che khi `--redact-domains`; `--redact` thêm ~3s khởi động trên CDB 4,4M dòng |
 | 19 | Hợp đồng bằng chứng + kiểm grounding | Đủ | `final` có `evidence[{obs_id, quote}]`; `check_grounding` đối chiếu quan sát, thiếu/bịa → gửi lại sửa; số không thấy trong quan sát → `numbers_unverified` (cảnh báo) | số chưa đối chiếu chỉ cảnh báo, không chặn |
 | 20 | Quan sát là dữ liệu không tin cậy | Đủ | `wrap_observation` escape tag giả; `SYSTEM` qua `system=`; test injection trong `test_harness.py`; bộ task + CDB injection sẵn sàng | bộ injection chưa chạy live vì hết credit |
 | 21 | Trần thời gian cả task + định danh lượt chạy | Đủ | `--deadline` → `stopped=deadline`; `Harness.run_id` vào trace, `result.json`, `state.json` | deadline chỉ kiểm trước mỗi bước, không cắt giữa lời gọi LLM/tool |
 | 22 | Đếm chính xác theo nhóm | Đủ | `CdbAdapter.count_events` + tool `count_events`: `COUNT(*)`, `GROUP BY` một cột trong allowlist, `LIMIT` ≤ 50, trả `truncated`; dùng chung guard `where` với `select_rows` | chỉ nhóm theo cột ít giá trị; chưa có time-bucket tự động |
-| 23 | Quy trình PEAK trong agent | Đủ | `harness/peak.py`: `Phase`/`PeakStep` 26 bước, 3 hunt type (`hypothesis`/`baseline`/`math`) có bộ bước riêng, `StepSpec` schema từng bước, `validate_artifact`, gate, `--stop-after` + `--resume`; 13 test trong `test_peak_harness.py` | mới kiểm bằng LLM kịch bản, chưa chạy thật 3 loại săn với model |
+| 23 | Quy trình PEAK trong agent | Đủ | `harness/peak.py`: `Phase`/`PeakStep` 26 bước, 3 hunt type (`hypothesis`/`baseline`/`math`) có bộ bước riêng, `StepSpec` schema từng bước, `validate_artifact`, gate (ghi người ký), `--stop-after` + `--resume`; `PeakResult.complete` chỉ đúng khi không bước nào thiếu artifact, `agent --peak` trả mã 6 khi còn lỗ hổng; 17 test trong `test_peak_harness.py` | mới kiểm bằng LLM kịch bản, chưa chạy thật 3 loại săn với model |
 | 24 | Deliverable pha Act | Đủ | `PeakResult.deliverables` + `agent_cli._write_peak`: `act/hunt_document.md`, `act/detections.json`, `act/backlog.json`, `act/gaps.json`, `act/escalation.json` | detection là DRAFT, chưa chạy trên Splunk |
 
 ### 7.3. Đã xong trong đợt này

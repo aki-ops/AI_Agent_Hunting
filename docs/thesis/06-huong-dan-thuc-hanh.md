@@ -26,7 +26,7 @@ Cài đặt này chỉ kéo theo `pydantic`, `pyyaml`, `requests`, cùng `pytest
 .venv\Scripts\python.exe -m pytest tests -q
 ```
 
-Kết quả mong đợi: `146 passed`.
+Kết quả mong đợi: `364 passed`.
 
 ### 6.1.3. Cài thêm PEAK Assistant (tuỳ chọn)
 

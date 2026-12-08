@@ -224,11 +224,11 @@ Bảng: Các khoá cấp cao của `recommendation.json`
 
 ## Phụ lục E. Danh sách kiểm thử
 
-Bảng: Phân bố 359 bài kiểm thử theo tệp
+Bảng: Phân bố 364 bài kiểm thử theo tệp
 | Tệp | Số bài | Nội dung |
 |---|---|---|
 | `test_harness.py` | 54 | Vòng lặp, hợp đồng bước, sửa lời gọi, nén, timeout, budget, resume, `system=`, injection, grounding |
-| `test_peak_harness.py` | 13 | Quy trình PEAK: 3 hunt type, schema artifact từng bước, cổng duyệt, artifact sai được gửi lại, `--stop-after`/resume, skip, deliverable pha Act, lệnh `agent --peak` |
+| `test_peak_harness.py` | 17 | Quy trình PEAK: 3 hunt type, schema artifact từng bước, cổng duyệt, artifact sai được gửi lại, `--stop-after`/resume, skip, deliverable pha Act, hunt thiếu artifact không được coi là xong, lệnh `agent --peak` |
 | `test_intel_plan.py` | 50 | Luồng Prepare-only: `Fetcher`, NVD/GitHub, trích dấu vết, `check_spl`, dựng kế hoạch và sửa lỗi, `bind`, `verify`, vòng pivot, dòng lệnh |
 | `test_agent_and_conventions.py` | 33 | Lệnh `agent`, tool CDB, chỉ đọc ở tầng DB, `--redact` qua `select_rows`, cột quảng cáo khớp cột trả về, một nguồn từ vựng |
 | `test_plan_controls.py` | 32 | Cổng kiểm soát kế hoạch, bind, runbook |
@@ -240,7 +240,7 @@ Bảng: Phân bố 359 bài kiểm thử theo tệp
 | `test_core_coverage.py` | 14 | Đuôi tệp lạ, tiến trình con tuỳ biến, `families.yaml`, cắt có ghi chú |
 | `test_conformance.py` | 14 | 20 quy tắc quy trình và fuzz `verify` |
 | `test_plan_language_parent.py` | 9 | Bộ phát hiện từ ngoại ngữ, quy tắc tiến trình cha, một lượt viết lại |
-| `test_llm_cache_trace.py` | 8 | Cache completion và trace mỗi lời gọi |
+| `test_llm_cache_trace.py` | 9 | Cache completion và trace mỗi lời gọi; cache không trộn câu trả lời giữa hai giá trị bị che khác nhau |
 | `test_act.py` | 8 | Bản nháp SPL, backlog, ghi chú stakeholder |
 | `test_console.py` | 4 | Chuyển console sang UTF-8 |
 | `test_peak_execute.py` | 2 | Phân tích kế hoạch PEAK thành quan sát |
@@ -250,7 +250,7 @@ Tám bài kiểm thử Splunk thật và các bài về adapter Splunk (16 bài 
 
 Các bài của `test_pipeline.py` (tên rút gọn): `test_disposition_rules` (11 tổ hợp); `test_escalate_is_high_only_when_an_outcome_field_is_tested`; `test_empty_result_never_reads_as_clean_when_source_missing`; `test_advisor_parses_json_and_survives_garbage`; `test_advisor_retries_until_usable_and_accepts_drifted_shapes`; `test_llm_settings_from_env_file`; `test_llm_settings_rejects_placeholders`; `test_prepare_without_llm_uses_poc_plan_and_says_so`; `test_prepare_degrades_when_peak_agents_fail`; `test_prepare_retries_a_transient_peak_failure`; `test_retry_async_recovers_from_transient_errors_and_reraises_persistent_ones`; `test_cdb_source_presence_and_description`; `test_cli_offline_end_to_end`; `test_cli_requires_a_poc`; `test_cli_runs_without_any_llm_configuration`.
 
-Lệnh chạy: `python -m pytest tests -q` (kết quả: 359 đạt) và `python -m ruff check src tests` (không báo lỗi).
+Lệnh chạy: `python -m pytest tests -q` (kết quả: 364 đạt) và `python -m ruff check src tests` (không báo lỗi).
 
 ## Phụ lục F. Kết quả từng lần chạy
 
@@ -293,7 +293,7 @@ AI_Agent_Hunting/
 │   └── peak.py  contracts/  controller/
 ├── scripts/                # nạp BOTS v1, dựng DB injection, chạy eval agent
 ├── eval/                   # agent-tasks.jsonl, injection-tasks.jsonl, batch-demo.jsonl
-├── tests/unit/             # 359 bài kiểm thử (18 tệp)
+├── tests/unit/             # 364 bài kiểm thử (18 tệp)
 ├── results/botsv1-peak-run/# kết quả đã commit
 └── docs/                   # BAO-CAO-TONG-HOP.md, HUONG-DAN-SU-DUNG.md, LUONG-HOAT-DONG.md, thesis/, images/
 ```

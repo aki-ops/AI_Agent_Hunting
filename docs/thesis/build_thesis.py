@@ -403,6 +403,10 @@ def word_update(docx: Path, pdf: Path) -> int | None:
 
 
 def main() -> int:
+    try:  # the messages are Vietnamese; a cp1252 console must not turn a finished build into a crash
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, ValueError):
+        pass
     out = HERE / "LUAN-VAN-AI-AGENT-HUNTING.docx"
     build(out)
     if "--no-word" not in sys.argv:
