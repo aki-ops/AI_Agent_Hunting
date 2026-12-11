@@ -1,27 +1,26 @@
 """The PEAK process driven on top of the base harness.
 
-The base loop in ``loop.py`` knows nothing about hunting: it parses one JSON step, runs a tool, feeds the
-observation back. This module adds the *process*: the three phases of PEAK (Prepare, Execute, Act with
-Knowledge), the steps each phase is made of, and the artifact every step must produce.
+``loop.py`` is the engine: one JSON step, one tool call, one observation. This module is the *process*: the three
+PEAK phases, the steps each phase is made of, and the artifact every step must produce.
 
-Why a separate layer instead of another loop: PEAK steps are checkpoints, not turns. A step may need several
-tool calls to finish, and a person may need to approve it before the next one starts. So each PEAK step is one
-bounded harness run (a few turns), its artifact is validated against the step's schema, and a gate can stop the
-run between steps and resume it later.
+Why a separate layer: PEAK steps are checkpoints, not turns. A step may need several tool calls, and a person may
+need to approve it before the next one starts. So each step is one bounded harness run, its artifact is validated
+against the step's schema, and a gate can stop the hunt between steps and resume it later.
 
-Knowledge is treated the way PEAK describes it: not a fourth phase, but something every step both reads
-(the artifacts so far are pasted into the prompt) and writes (the artifacts are the hunt record).
+Knowledge is not a fourth phase: every step reads the artifacts so far (they go into the prompt) and writes one
+(they are the hunt record).
 """
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
 from typing import Any, Callable
 
 from hunting.harness.loop import SYSTEM as BASE_SYSTEM
-from hunting.harness.loop import Harness, HarnessError, Tool, _extract_json
+from hunting.harness.loop import Harness, Tool, _extract_json
 
 
 class Phase(str, Enum):
@@ -69,63 +68,54 @@ class PeakStep(str, Enum):
     COMMUNICATE_FINDINGS = "communicate_findings"
 
 
-# --- artifact field validators -------------------------------------------------------------
+# --- field validators ----------------------------------------------------------------------
 
 
 def _str(value: Any) -> str | None:
     return None if isinstance(value, str) and value.strip() else "must be a non-empty string"
 
 
-def _text(value: Any) -> str | None:  # markdown may be long but still a string
+def _text(value: Any) -> str | None:  # long markdown; may be empty
     return None if isinstance(value, str) else "must be a string"
 
 
-def _list(value: Any) -> str | None:
-    return None if isinstance(value, list) else "must be a list"
+def _list(min_items: int = 0) -> Callable[[Any], str | None]:
+    def check(value: Any) -> str | None:
+        if not isinstance(value, list):
+            return "must be a list"
+        return None if len(value) >= min_items else f"must contain at least {min_items} item(s)"
 
-
-def _nonempty_list(value: Any) -> str | None:
-    if not isinstance(value, list):
-        return "must be a list"
-    return None if value else "must not be empty"
+    check.label = "list" if min_items == 0 else "non-empty list"
+    return check
 
 
 def _bool(value: Any) -> str | None:
     return None if isinstance(value, bool) else "must be true or false"
 
 
-def _nonneg_int(value: Any) -> str | None:
-    return None if isinstance(value, int) and value >= 0 else "must be an integer >= 0"
-
-
-# The step prompt must say what shape a field takes. A model told only "systems" writes a sentence, and the
-# artifact is then rejected for not being a list even though nothing told it to send one.
-_FIELD_HINTS: dict[Callable[[Any], str | None], str] = {
-    _str: "non-empty string",
-    _text: "string",
-    _list: "list",
-    _nonempty_list: "non-empty list",
-    _bool: "true or false",
-    _nonneg_int: "integer >= 0",
-}
-
-
-def _field_hint(check: Callable[[Any], str | None]) -> str:
-    return _FIELD_HINTS.get(check) or getattr(check, "hint", "required")
-
-
 def _one_of(*allowed: str) -> Callable[[Any], str | None]:
-    allowed_lower = {name.lower() for name in allowed}
+    lower = {name.lower() for name in allowed}
 
     def check(value: Any) -> str | None:
-        if not isinstance(value, str) or value.strip().lower() not in allowed_lower:
+        if not isinstance(value, str) or value.strip().lower() not in lower:
             return "must be one of: " + ", ".join(allowed)
         return None
 
-    check.hint = "one of: " + ", ".join(allowed)  # type: ignore[attr-defined]
+    check.label = "one of: " + ", ".join(allowed)
     return check
 
 
+def _count(value: Any) -> str | None:
+    return None if isinstance(value, int) and value >= 0 else "must be an integer >= 0"
+
+
+_str.label = "non-empty string"
+_text.label = "string"
+_bool.label = "true or false"
+_count.label = "integer >= 0"
+
+
+NON_EMPTY = _list(1)
 VERDICTS = ("benign", "suspicious", "malicious", "inconclusive")
 
 
@@ -134,16 +124,18 @@ VERDICTS = ("benign", "suspicious", "malicious", "inconclusive")
 
 @dataclass(frozen=True)
 class StepSpec:
-    """One PEAK step: what the model must produce, with which tools, and whether a person sees it first."""
+    """One PEAK step: what to produce, with which tools, and whether a person sees it first."""
 
     step: PeakStep
     phase: Phase
     instruction: str
     fields: dict[str, Callable[[Any], str | None]]
+    optional_fields: tuple[str, ...] = ()  # validated when present, but not required
     optional: bool = False
     tools: tuple[str, ...] | None = None  # None = no tool needed for this step
-    max_steps: int = 3
+    max_steps: int | None = None  # per-step override of the run's default turn budget
     gated: bool = False  # the artifact is a decision point for a person
+    text_field: str | None = None  # a long document field the model may answer in plain text
 
 
 _DATA_TOOLS = ("describe_data", "query_events", "count_events")
@@ -155,7 +147,7 @@ def _scope() -> StepSpec:
         PeakStep.SCOPE_HUNT, Phase.PREPARE,
         "Decide the scope: which systems and data sources, which absolute time range, and whether the hunt is "
         "possible at all with the data described (ABLE). Say what would make it impossible.",
-        {"systems": _nonempty_list, "data_sources": _nonempty_list, "earliest": _str, "latest": _str, "able": _str},
+        {"systems": NON_EMPTY, "data_sources": NON_EMPTY, "earliest": _str, "latest": _str, "able": _str},
         tools=_DATA_TOOLS, gated=True,
     )
 
@@ -165,7 +157,7 @@ def _plan() -> StepSpec:
         PeakStep.PLAN, Phase.PREPARE,
         "Write the hunt plan as concrete read-only queries against the local telemetry, plus the criteria that "
         "would make the hypothesis true or false.",
-        {"queries": _nonempty_list, "success_criteria": _nonempty_list}, gated=True,
+        {"queries": NON_EMPTY, "success_criteria": NON_EMPTY}, gated=True,
     )
 
 
@@ -174,8 +166,7 @@ def _gather() -> StepSpec:
         PeakStep.GATHER_DATA, Phase.EXECUTE,
         "Run the planned queries with the tools. Adjust a filter when a result is empty instead of concluding "
         "from the empty result alone.",
-        {"summary": _str, "row_count": _nonneg_int},
-        tools=_DATA_TOOLS, max_steps=4,
+        {"summary": _str, "row_count": _count}, optional_fields=("row_count",), tools=_DATA_TOOLS, max_steps=6,
     )
 
 
@@ -184,14 +175,14 @@ def _analyze() -> StepSpec:
         PeakStep.ANALYZE, Phase.EXECUTE,
         "Decide what the evidence shows. A verdict other than inconclusive must rest on rows you actually saw; "
         "an empty source is a data gap, not a clean result.",
-        {"verdict": _one_of(*VERDICTS), "summary": _str, "evidence": _list}, tools=_READ_TOOLS, gated=True,
+        {"verdict": _one_of(*VERDICTS), "summary": _str, "evidence": _list()}, tools=_READ_TOOLS, gated=True,
     )
 
 
 def _escalate() -> StepSpec:
     return StepSpec(
         PeakStep.ESCALATE, Phase.EXECUTE,
-        "Say whether this should go to IR now, with severity and the reason a person could check.",
+        "Say whether this should go to IR now, with severity and a reason a person could check.",
         {"escalate": _bool, "severity": _one_of("low", "medium", "high", "critical"), "reason": _str},
         optional=True, gated=True,
     )
@@ -199,33 +190,23 @@ def _escalate() -> StepSpec:
 
 def _act_steps() -> tuple[StepSpec, ...]:
     return (
-        StepSpec(
-            PeakStep.PRESERVE_HUNT, Phase.ACT,
-            "Summarise how to preserve this hunt: what was run, what the evidence was, where it is stored.",
-            {"summary": _str},
-        ),
-        StepSpec(
-            PeakStep.DOCUMENT_FINDINGS, Phase.ACT,
-            "Write the hunt document in markdown: question, hypothesis or data source, what was run, what was "
-            "seen, verdict, and the limits of the evidence.",
-            {"markdown": _text}, gated=True,
-        ),
-        StepSpec(
-            PeakStep.CREATE_DETECTIONS, Phase.ACT,
-            "Turn the validated behaviour into detection-as-code: a title, a read-only search, and the technique. "
-            "An empty list is allowed when nothing is worth detecting yet.",
-            {"detections": _list, "summary": _str}, gated=True,
-        ),
-        StepSpec(
-            PeakStep.RE_ADD_TO_BACKLOG, Phase.ACT,
-            "List topical follow-ups this hunt opened but did not answer, for the next hunt.",
-            {"topics": _list}, optional=True,
-        ),
-        StepSpec(
-            PeakStep.COMMUNICATE_FINDINGS, Phase.ACT,
-            "Write one short message for the audience a person would send it to.",
-            {"audience": _str, "message": _str},
-        ),
+        StepSpec(PeakStep.PRESERVE_HUNT, Phase.ACT,
+                 "Summarise how to preserve this hunt: what was run, what the evidence was, where it is stored.",
+                 {"summary": _str}),
+        StepSpec(PeakStep.DOCUMENT_FINDINGS, Phase.ACT,
+                 "Write the hunt document in markdown: question, hypothesis or data source, what was run, what was "
+                 "seen, verdict, and the limits of the evidence.",
+                 {"markdown": _text}, gated=True, text_field="markdown"),
+        StepSpec(PeakStep.CREATE_DETECTIONS, Phase.ACT,
+                 "Turn the validated behaviour into detection-as-code: a title, a read-only search, and the "
+                 "technique. An empty list is allowed when nothing is worth detecting yet.",
+                 {"detections": _list(), "summary": _str}, gated=True),
+        StepSpec(PeakStep.RE_ADD_TO_BACKLOG, Phase.ACT,
+                 "List topical follow-ups this hunt opened but did not answer, for the next hunt.",
+                 {"topics": _list()}, optional=True),
+        StepSpec(PeakStep.COMMUNICATE_FINDINGS, Phase.ACT,
+                 "Write one short message for the audience a person would send it to.",
+                 {"audience": _str, "message": _str}, text_field="message"),
     )
 
 
@@ -236,22 +217,21 @@ _PLANS: dict[HuntType, tuple[StepSpec, ...]] = {
                  {"topic": _str, "why_now": _str}),
         StepSpec(PeakStep.RESEARCH_TOPIC, Phase.PREPARE,
                  "Summarise what is known about the topic from the question and the data description (no invention).",
-                 {"summary": _str, "sources": _list}),
+                 {"summary": _str, "sources": _list()}),
         StepSpec(PeakStep.GENERATE_HYPOTHESIS, Phase.PREPARE,
                  "Write one testable, refutable hypothesis: if behaviour X happens, we should see Y in Z. "
                  "Name the evidence that would prove it false.",
-                 {"statement": _str, "rationale": _str, "mitre": _list, "data_sources": _nonempty_list,
-                  "falsifiable_by": _nonempty_list}, gated=True),
+                 {"statement": _str, "rationale": _str, "mitre": _list(), "data_sources": NON_EMPTY,
+                  "falsifiable_by": NON_EMPTY}, gated=True),
         _scope(), _plan(), _gather(),
         StepSpec(PeakStep.PREPROCESS_DATA, Phase.EXECUTE,
                  "Say what was normalised, dropped or bucketed before analysis, and what that could hide.",
-                 {"summary": _str, "caveats": _list}),
+                 {"summary": _str, "caveats": _list()}),
         _analyze(),
         StepSpec(PeakStep.REFINE_HYPOTHESIS, Phase.EXECUTE,
                  "Restate the hypothesis more sharply after the data, and say what changed.",
                  {"statement": _str, "reason": _str}, optional=True),
-        _escalate(),
-        *_act_steps(),
+        _escalate(), *_act_steps(),
     ),
     HuntType.BASELINE: (
         StepSpec(PeakStep.SELECT_DATA_SOURCE, Phase.PREPARE,
@@ -259,26 +239,25 @@ _PLANS: dict[HuntType, tuple[StepSpec, ...]] = {
                  {"source": _str, "why": _str}),
         StepSpec(PeakStep.RESEARCH_DATA_SOURCE, Phase.PREPARE,
                  "Describe the source from the data description: event types, columns, coverage and known gaps.",
-                 {"summary": _str, "fields": _list}, tools=_DATA_TOOLS),
+                 {"summary": _str, "fields": _list()}, tools=_DATA_TOOLS),
         _scope(), _plan(), _gather(),
         StepSpec(PeakStep.CREATE_DATA_DICTIONARY, Phase.EXECUTE,
                  "Build a data dictionary: each column, its type, and what it means for hunting.",
-                 {"columns": _nonempty_list}, gated=True),
+                 {"columns": NON_EMPTY}, gated=True),
         StepSpec(PeakStep.REVIEW_DISTRIBUTIONS, Phase.EXECUTE,
                  "Review the distributions: cardinality, top values, time coverage, and what looks implausible.",
-                 {"findings": _nonempty_list}, tools=_READ_TOOLS),
+                 {"findings": NON_EMPTY}, tools=_READ_TOOLS),
         StepSpec(PeakStep.INVESTIGATE_OUTLIERS, Phase.EXECUTE,
                  "Investigate the outliers with the tools; separate rare-but-explainable from rare-and-odd.",
-                 {"verdict": _one_of(*VERDICTS), "summary": _str, "outliers": _list},
+                 {"verdict": _one_of(*VERDICTS), "summary": _str, "outliers": _list()},
                  tools=_READ_TOOLS, gated=True),
         StepSpec(PeakStep.GAP_ANALYSIS, Phase.EXECUTE,
                  "Name what the data cannot answer: missing fields, absent sources, blind spots.",
-                 {"gaps": _nonempty_list}),
+                 {"gaps": NON_EMPTY}),
         StepSpec(PeakStep.IDENTIFY_RELATIONSHIPS, Phase.EXECUTE,
                  "Note relationships worth a follow-up hunt (host to account, process to network).",
-                 {"relations": _list}, optional=True),
-        _escalate(),
-        *_act_steps(),
+                 {"relations": _list()}, optional=True),
+        _escalate(), *_act_steps(),
     ),
     HuntType.MATH: (
         StepSpec(PeakStep.SELECT_TOPIC, Phase.PREPARE,
@@ -286,30 +265,27 @@ _PLANS: dict[HuntType, tuple[StepSpec, ...]] = {
                  {"topic": _str, "why_model": _str}),
         StepSpec(PeakStep.RESEARCH_TOPIC, Phase.PREPARE,
                  "Summarise what is known and what a baseline model would need.",
-                 {"summary": _str, "sources": _list}),
+                 {"summary": _str, "sources": _list()}),
         StepSpec(PeakStep.IDENTIFY_DATASETS, Phase.PREPARE,
                  "Name the datasets and features to model, and the label or the absence of one.",
-                 {"datasets": _nonempty_list, "features": _nonempty_list}, tools=_DATA_TOOLS),
+                 {"datasets": NON_EMPTY, "features": NON_EMPTY}, tools=_DATA_TOOLS),
         StepSpec(PeakStep.SELECT_ALGORITHMS, Phase.PREPARE,
                  "Choose the candidate algorithms and say what would make each fail here.",
-                 {"algorithms": _nonempty_list, "rationale": _str}, gated=True),
+                 {"algorithms": NON_EMPTY, "rationale": _str}, gated=True),
         _plan(), _gather(),
         StepSpec(PeakStep.PREPROCESS_DATA, Phase.EXECUTE,
                  "Describe feature construction, normalisation and what it could distort.",
-                 {"summary": _str, "caveats": _list}),
+                 {"summary": _str, "caveats": _list()}),
         StepSpec(PeakStep.DEVELOP_MODEL, Phase.EXECUTE,
                  "Define the model concretely (features, threshold, how it is scored), without training libraries.",
-                 {"model": _str, "features": _nonempty_list, "threshold": _str}, gated=True),
+                 {"model": _str, "features": NON_EMPTY, "threshold": _str}, gated=True),
         StepSpec(PeakStep.REFINE_MODEL, Phase.EXECUTE,
                  "Adjust the model after seeing results and say what changed and why.",
-                 {"changes": _nonempty_list, "reason": _str}, optional=True),
+                 {"changes": NON_EMPTY, "reason": _str}, optional=True),
         StepSpec(PeakStep.APPLY_MODEL, Phase.EXECUTE,
                  "Apply the model with the tools and report the top outliers with the rows that support them.",
-                 {"scored_rows": _nonneg_int,
-                  "top_outliers": _list}, tools=_READ_TOOLS, max_steps=4),
-        _analyze(),
-        _escalate(),
-        *_act_steps(),
+                 {"scored_rows": _count, "top_outliers": _list()}, tools=_READ_TOOLS, max_steps=6),
+        _analyze(), _escalate(), *_act_steps(),
     ),
 }
 
@@ -319,9 +295,8 @@ def plan_for(hunt_type: HuntType) -> tuple[StepSpec, ...]:
 
 
 def parse_hunt_type(text: str) -> HuntType:
-    value = (text or "").strip().lower()
     for member in HuntType:
-        if member.value == value:
+        if member.value == (text or "").strip().lower():
             return member
     raise ValueError(f"unknown hunt type {text!r}; known: {', '.join(t.value for t in HuntType)}")
 
@@ -333,7 +308,8 @@ def validate_artifact(spec: StepSpec, payload: Any) -> list[str]:
     problems: list[str] = []
     for name, check in spec.fields.items():
         if name not in payload:
-            problems.append(f"missing field {name!r}")
+            if name not in spec.optional_fields:
+                problems.append(f"missing field {name!r}")
             continue
         problem = check(payload[name])
         if problem:
@@ -351,13 +327,13 @@ class Decision:
     decision: str = "approved"  # approved | edited | rejected
     artifact: dict[str, Any] | None = None
     note: str = ""
-    reviewer: str = ""  # who made the decision; a gate nobody signed is not a gate
+    reviewer: str = ""
 
 
 @dataclass
 class PeakResult:
     hunt_type: str
-    stopped: str  # complete | paused; a step that failed is listed in errors, and complete is then False
+    stopped: str  # complete | paused | max_steps | llm_error
     artifacts: dict[str, dict[str, Any]] = field(default_factory=dict)
     reviews: dict[str, dict[str, Any]] = field(default_factory=dict)
     errors: dict[str, list[str]] = field(default_factory=dict)
@@ -366,11 +342,7 @@ class PeakResult:
 
     @property
     def complete(self) -> bool:
-        """A hunt is only complete when every step left an artifact.
-
-        A step that never validated is a hole in the record (a missing plan is not a clean plan), so the
-        process is allowed to finish, but it must not report itself as a finished hunt.
-        """
+        """A hunt that lost a step is not complete, even when the process walked to the end."""
         return self.stopped == "complete" and not self.errors
 
     def deliverables(self) -> dict[str, Any]:
@@ -384,47 +356,46 @@ class PeakResult:
             out["detections"] = self.artifacts["create_detections"].get("detections", [])
         if "re_add_to_backlog" in self.artifacts:
             out["backlog"] = self.artifacts["re_add_to_backlog"].get("topics", [])
-        gaps = self.artifacts.get("gap_analysis", {}).get("gaps")
-        if gaps:
+        if gaps := self.artifacts.get("gap_analysis", {}).get("gaps"):
             out["gaps"] = gaps
-        escalation = self.artifacts.get("escalate")
-        if escalation and escalation.get("escalate"):
+        if (escalation := self.artifacts.get("escalate")) and escalation.get("escalate"):
             out["escalation"] = escalation
         return out
 
     def to_dict(self) -> dict[str, Any]:
         return {
-            "hunt_type": self.hunt_type, "stopped": self.stopped, "complete": self.complete, "turns": self.turns,
-            "skipped": self.skipped, "artifacts": self.artifacts, "reviews": self.reviews,
-            "errors": self.errors, "deliverables": self.deliverables(),
+            "hunt_type": self.hunt_type, "stopped": self.stopped, "complete": self.complete,
+            "turns": self.turns, "skipped": self.skipped, "artifacts": self.artifacts,
+            "reviews": self.reviews, "errors": self.errors, "deliverables": self.deliverables(),
         }
 
 
-def _artifact_text(artifacts: dict[str, Any], limit: int = 6000, cap: int = 2000) -> str:
-    """Render the knowledge so far, keeping the newest steps when the prompt budget is tight.
+_FENCE = re.compile(r"^\s*```[a-zA-Z]*\s*|\s*```\s*$")
 
-    Cutting the JSON at a fixed offset kept the oldest artifacts and dropped the analysis, so a late step
-    (escalate, document) reasoned without the evidence and contradicted it. Newest wins; each artifact is
-    capped so one long plan cannot crowd out every later step.
-    """
+
+def _artifact_text(artifacts: dict[str, Any], *, limit: int = 6000, cap: int = 1200) -> str:
+    """Flatten artifacts for the prompt, newest first, each capped, so a long early artifact cannot crowd out the
+    analysis a late step needs."""
     if not artifacts:
         return "(none yet)"
-    parts: list[str] = []
-    for name, value in artifacts.items():
-        body = json.dumps(value, ensure_ascii=False, default=str)
-        if len(body) > cap:
-            body = body[:cap] + " ...(truncated)"
-        parts.append(f"## {name}\n{body}")
-    kept: list[str] = []
-    used = 0
-    for part in reversed(parts):
-        if used + len(part) + 2 > limit:
-            break
-        kept.append(part)
-        used += len(part) + 2
-    omitted = len(parts) - len(kept)
-    head = f"({omitted} earlier step(s) omitted to fit this prompt)\n\n" if omitted else ""
-    return head + "\n\n".join(reversed(kept))
+    chunks = []
+    for name, artifact in reversed(list(artifacts.items())):
+        body = {key: value for key, value in artifact.items() if key != "_meta"}
+        chunks.append(f"({name}) {json.dumps(body, ensure_ascii=False, default=str)}"[:cap])
+    return "\n".join(chunks)[:limit]
+
+
+def _artifact_from(spec: StepSpec, raw: str) -> dict[str, Any] | None:
+    """The artifact of a final reply: the ``artifact`` key, or the reply itself for a long-text step."""
+    data = _extract_json(raw)
+    if isinstance(data, dict):
+        if isinstance(data.get("artifact"), dict):
+            return data["artifact"]
+        if spec.text_field and isinstance(data.get("final"), str):
+            return {spec.text_field: data["final"]}
+    if spec.text_field:  # the model answered with the document itself, not with JSON
+        return {spec.text_field: _FENCE.sub("", raw).strip()}
+    return None
 
 
 class PeakHarness:
@@ -465,9 +436,7 @@ class PeakHarness:
             data = json.loads(self.state_file.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return {}
-        if not isinstance(data, dict) or data.get("hunt_type") != self.hunt_type.value:
-            return {}
-        return data
+        return data if isinstance(data, dict) and data.get("hunt_type") == self.hunt_type.value else {}
 
     def _save(self, result: PeakResult, cursor: int) -> None:
         if self.state_file is None:
@@ -476,76 +445,113 @@ class PeakHarness:
             self.state_file.parent.mkdir(parents=True, exist_ok=True)
             self.state_file.write_text(json.dumps({
                 "hunt_type": self.hunt_type.value, "cursor": cursor, "stopped": result.stopped,
-                "skipped": result.skipped, "turns": result.turns,
-                "artifacts": result.artifacts, "reviews": result.reviews, "errors": result.errors,
+                "skipped": result.skipped, "turns": result.turns, "artifacts": result.artifacts,
+                "reviews": result.reviews, "errors": result.errors,
             }, ensure_ascii=False, indent=1), encoding="utf-8")
         except OSError:
             pass
 
     # -- prompt -----------------------------------------------------------------------------
     def _system(self, spec: StepSpec) -> str:
-        fields = ", ".join(f'"{name}" ({_field_hint(check)})' for name, check in spec.fields.items())
+        fields = ", ".join(f'"{name}" ({check.label})' for name, check in spec.fields.items())
         tools = ", ".join(spec.tools) if spec.tools else "none"
         gate = (" A person reviews this artifact before the hunt continues; make it checkable."
                 if spec.gated else "")
+        text = (f" Field {spec.text_field!r} is a long document: keep it one JSON string with \\n escapes, "
+                "or answer with the document alone." if spec.text_field else "")
+        cite = (" Also add a top-level \"evidence\" list citing what you saw: "
+                '[{"obs_id": "sN_cM", "quote": "exact text from that observation"}].'
+                if spec.tools else "")
         return (
             f"{BASE_SYSTEM}\n\nPEAK PROCESS\n"
             f"This hunt is {self.hunt_type.value}-driven, following Splunk PEAK. You are at one step of it. "
             f"Finish THIS step and reply with a final answer that also carries the artifact.\n"
             f"Current step: {spec.step.value} (phase: {spec.phase.value}).\n"
             f"What this step needs: {spec.instruction}{gate}\n"
-            f"Artifact fields: {fields}. Tools available at this step: {tools}.\n"
+            f"Artifact fields: {fields}. Tools available at this step: {tools}.{text}{cite}\n"
             'Put the artifact in the same reply as a fourth key: {"thought": "...", "final": "...", '
             '"artifact": {...}}. The artifact is the result of the step, not free text.'
         )
 
     def _task(self, spec: StepSpec, question: str, artifacts: dict[str, Any]) -> str:
-        prior = _artifact_text(artifacts)
         return (
             f"HUNT QUESTION\n{question.strip()}\n\n"
-            f"PEAK ARTIFACTS SO FAR (knowledge from earlier steps)\n{prior}\n\n"
+            f"PEAK ARTIFACTS SO FAR (knowledge from earlier steps)\n{_artifact_text(artifacts)}\n\n"
             f"PEAK STEP: {spec.step.value}\nProduce the artifact for this step."
         )
 
-    # -- one step ---------------------------------------------------------------------------
     def _tools_for(self, spec: StepSpec) -> list[Tool]:
         if spec.tools is None:
             return []
-        allowed = set(spec.tools)
-        chosen = [tool for tool in self.tools if tool.name in allowed]
-        missing = allowed - {tool.name for tool in chosen}
-        if missing:
+        chosen = [tool for tool in self.tools if tool.name in set(spec.tools)]
+        if missing := set(spec.tools) - {tool.name for tool in chosen}:
             raise ValueError(f"step {spec.step.value}: tools not registered: {', '.join(sorted(missing))}")
         return chosen
 
+    # -- one step ---------------------------------------------------------------------------
+    def _conclude(self, spec: StepSpec, question: str, result: Any) -> dict[str, Any] | None:
+        """A step that spent its turns on tools still owes an artifact: ask once, with no tools, from what was seen."""
+        seen = [
+            f"[{call.obs_id or 'obs'}] {call.observation[:400]}"
+            for step in result.steps for call in step.calls if not call.error and call.observation
+        ]
+        if not seen:
+            return None
+        fields = ", ".join(f'"{name}" ({check.label})' for name, check in spec.fields.items())
+        system = (
+            "You are closing one PEAK step that ran out of turns. Do NOT call tools. "
+            f"Reply with ONE JSON object only: {{\"artifact\": {{...}}}} with fields {fields}. "
+            "Use only the observations below; say so when they do not answer something."
+        )
+        prompt = f"HUNT QUESTION\n{question.strip()}\n\nOBSERVATIONS\n" + "\n".join(seen)[:6000]
+        try:
+            return _artifact_from(spec, self.llm(prompt, system=system))
+        except Exception:
+            return None
     def _run_step(self, spec: StepSpec, question: str, artifacts: dict[str, Any]) -> tuple[dict | None, list[str], int]:
         """Run the step until its artifact validates (at most twice); -> (artifact, problems, turns)."""
         task = self._task(spec, question, artifacts)
-        tools = self._tools_for(spec)
         problems: list[str] = []
         turns = 0
         for _attempt in (1, 2):
             harness = Harness(
-                self.llm, tools, system=self._system(spec), max_steps=self.max_steps_per_step,
+                self.llm, self._tools_for(spec), system=self._system(spec),
+                max_steps=spec.max_steps or self.max_steps_per_step,
                 trace_file=self.trace_file, tool_timeout_s=self.tool_timeout_s,
                 require_grounding=bool(spec.tools), budget_error=self.budget_error,
             )
             try:
                 result = harness.run(task + (f"\n\nYOUR LAST ATTEMPT WAS REJECTED: {'; '.join(problems)}"
                                              if problems else ""))
-            except HarnessError as exc:  # one step that cannot answer must not kill the hunt
-                problems = [f"the step did not produce a usable reply: {exc}"]
+            except Exception as exc:  # a step that cannot produce one JSON object is a recorded failure
+                problems, turns = [f"the step did not produce a usable reply: {type(exc).__name__}: {exc}"], turns + 1
                 continue
             turns += len(result.steps)
             if result.stopped != "final":
+                if (payload := self._conclude(spec, task, result)) is not None and not validate_artifact(spec, payload):
+                    return payload, [], turns + 1
                 problems = [f"the step did not end with a final answer ({result.stopped})"]
                 continue
-            raw = _extract_json(result.steps[-1].raw) or {}
-            payload = raw.get("artifact")
+            payload = _artifact_from(spec, result.steps[-1].raw)
             problems = validate_artifact(spec, payload)
             if not problems:
                 return payload, [], turns
         return None, problems, turns
+
+    def _gate(self, spec: StepSpec, artifact: dict, question: str, artifacts: dict) -> tuple[dict | None, dict, list[str], int]:
+        """Apply the person's decision; -> (artifact, review, problems, extra turns)."""
+        review = {"required": spec.gated, "decision": "", "reviewer": "", "note": ""}
+        if not (spec.gated and self.approve is not None):
+            return artifact, review, [], 0
+        decision = self.approve(spec, artifact)
+        review.update({"decision": decision.decision, "note": decision.note, "reviewer": decision.reviewer})
+        if decision.decision == "edited" and decision.artifact is not None:
+            return decision.artifact, review, [], 0
+        if decision.decision == "rejected":
+            retried, problems, turns = self._run_step(
+                spec, f"{question}\n\nA reviewer rejected the previous artifact: {decision.note}", artifacts)
+            return retried, review, problems, turns
+        return artifact, review, [], 0
 
     # -- the process ------------------------------------------------------------------------
     def run(self, question: str) -> PeakResult:
@@ -568,20 +574,10 @@ class PeakHarness:
 
             artifact, problems, turns = self._run_step(spec, question, result.artifacts)
             result.turns += turns
-            review = {"required": spec.gated, "decision": "", "reviewer": "", "note": ""}
-
-            if artifact is not None and spec.gated and self.approve is not None:
-                decision = self.approve(spec, artifact)
-                review.update({"decision": decision.decision, "note": decision.note,
-                               "reviewer": decision.reviewer})
-                if decision.decision == "rejected":
-                    # one more attempt with the reason a person gave, then record what we have
-                    artifact, problems, turns = self._run_step(
-                        spec, question + f"\n\nA reviewer rejected the previous artifact: {decision.note}",
-                        result.artifacts)
-                    result.turns += turns
-                elif decision.decision == "edited" and decision.artifact is not None:
-                    artifact = decision.artifact
+            if artifact is not None:
+                artifact, review, problems, extra = self._gate(spec, artifact, question, result.artifacts)
+                result.turns += extra
+                result.reviews[spec.step.value] = review
 
             if artifact is None:
                 result.errors[spec.step.value] = problems
@@ -591,7 +587,6 @@ class PeakHarness:
                 result.artifacts[spec.step.value] = artifact
 
             cursor += 1
-            result.stopped = "complete"
             self._save(result, cursor)
 
         return result

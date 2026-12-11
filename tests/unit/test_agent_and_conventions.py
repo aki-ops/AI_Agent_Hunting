@@ -466,10 +466,11 @@ def test_the_agent_command_resumes_a_run_that_stopped_at_the_step_cap(adapter, t
     from hunting import agent_cli
 
     monkeypatch.setattr(agent_cli, "CdbAdapter", lambda path: adapter)
-    llm = _scripted(monkeypatch, agent_cli,
-                    ['{"thought": "look", "tool": "describe_data", "args": {}}',
-                     '{"thought": "done", "final": "finished after resume", '
-                     '"evidence": [{"obs_id": "s1_c1", "quote": "process"}]}'])
+    tool = '{"thought": "look", "tool": "describe_data", "args": {}}'
+    final = ('{"thought": "done", "final": "finished after resume", '
+             '"evidence": [{"obs_id": "s1_c1", "quote": "process"}]}')
+    # the last-step re-ask also answers with a tool, so the run really stops at the cap
+    llm = _scripted(monkeypatch, agent_cli, [tool, tool, final])
     db = tmp_path / "x.sqlite"
     db.write_bytes(b"")
     out = tmp_path / "run"
@@ -481,7 +482,7 @@ def test_the_agent_command_resumes_a_run_that_stopped_at_the_step_cap(adapter, t
     payload = json.loads((out / "result.json").read_text(encoding="utf-8"))
     assert payload["stopped"] == "final" and len(payload["steps"]) == 2
     assert payload["answer"] == "finished after resume"
-    assert llm.calls == 2
+    assert llm.calls == 3
 
 
 def test_a_batch_resume_skips_tasks_that_already_finished(adapter, tmp_path: Path, monkeypatch):

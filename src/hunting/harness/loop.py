@@ -304,6 +304,9 @@ def check_grounding(
     unverified = [value for value in claims if not any(_contains_number(text, value) for text in observation_texts)]
     numbers = {"numbers_checked": len(claims), "numbers_unverified": unverified}
 
+    if not obs_by_id:  # nothing was observed at this step, so there is nothing to cite
+        return [], {"checked": False, "grounded": True, "citations": 0, "errors": [], **numbers}, ""
+
     if evidence is None:
         items: list[Any] = []
     elif isinstance(evidence, list):
@@ -357,6 +360,11 @@ def check_grounding(
 
 
 def _extract_json(text: str) -> dict[str, Any] | None:
+    """The first JSON object in a reply, ignoring anything after it.
+
+    Some models append the observation they expect, or a closing remark, after the object; taking the first
+    balanced object keeps that noise from making a valid step look malformed.
+    """
     text = (text or "").strip()
     if text.startswith("```"):
         lines = [line for line in text.splitlines() if not line.strip().startswith("```")]
@@ -366,14 +374,14 @@ def _extract_json(text: str) -> dict[str, Any] | None:
         return data if isinstance(data, dict) else None
     except ValueError:
         pass
-    start, end = text.find("{"), text.rfind("}")
-    if start < 0 or end <= start:
+    start = text.find("{")
+    if start < 0:
         return None
     try:
-        data = json.loads(text[start:end + 1])
-        return data if isinstance(data, dict) else None
+        data, _end = json.JSONDecoder().raw_decode(text[start:])
     except ValueError:
         return None
+    return data if isinstance(data, dict) else None
 
 
 class Harness:
@@ -482,7 +490,9 @@ class Harness:
                     parts.append(f"  observation: {wrap_observation(f's{step.n}', obs)}")
         if complaint:
             parts += ["", f"YOUR LAST REPLY WAS REJECTED: {complaint}. Reply again with one JSON object."]
-        parts += ["", f"NEXT STEP (this is step {len(steps) + 1} of {self.max_steps}; the last step must be a final answer)"]
+        last = len(steps) + 1 >= self.max_steps
+        parts += ["", f"NEXT STEP (this is step {len(steps) + 1} of {self.max_steps}; the last step must be a final answer)"
+                  + (" THIS IS THE LAST STEP: reply with \"final\" now and call no tool." if last else "")]
         return "\n".join(parts)
 
     def _prompt(self, task: str, steps: list[Step], complaint: str = "") -> str:
@@ -743,6 +753,16 @@ class Harness:
                 step, complaint = self._parse(raw)
                 if step is None:
                     continue
+                if step.tool is not None and n == self.max_steps:
+                    # the turn budget is spent: ask once more for the conclusion instead of losing the step
+                    try:
+                        raw = self.llm(self._prompt(task, steps, "this is the last step: reply with final, no tool"))
+                    except Exception:
+                        pass
+                    else:
+                        forced, _ = self._parse(raw)
+                        if forced is not None and forced.tool is None:
+                            step = forced
                 if step.tool is None:
                     normalized_ev, grounding_report, ev_complaint = check_grounding(
                         step.evidence, steps, require_when_observed=self.require_grounding,

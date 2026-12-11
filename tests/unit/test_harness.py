@@ -56,6 +56,27 @@ def test_one_tool_call_then_a_final_answer():
     assert "2026-11-23T00:00:00Z" in llm.prompts[1]  # the observation went back to the model
 
 
+def test_a_valid_object_followed_by_echoed_text_is_still_parsed():
+    """Some models append the observation they expect after the JSON; the first object is the step."""
+    llm = Scripted(
+        '{"thought": "look", "tool": "now", "args": {}} <untrusted_observation id="s1_c1">{"x": 1}</untrusted_observation>',
+        '{"thought": "done", "final": "ok"}',
+    )
+    result = Harness(llm, [_clock()]).run("task")
+    assert result.stopped == "final" and result.steps[0].tool == "now"
+
+
+def test_the_last_step_is_asked_once_more_for_a_final_answer():
+    """A model that keeps calling tools at the cap used to lose the whole step."""
+    llm = Scripted(
+        '{"thought": "a", "tool": "now", "args": {}}',
+        '{"thought": "b", "tool": "now", "args": {}}',
+        '{"thought": "c", "final": "forced conclusion"}',
+    )
+    result = Harness(llm, [_clock()], max_steps=2).run("task")
+    assert result.stopped == "final" and result.answer == "forced conclusion"
+
+
 def test_a_malformed_reply_is_sent_back_for_repair():
     llm = Scripted("Sure! Here is my answer:", '{"thought": "ok", "final": "42"}')
     result = Harness(llm, [], attempts=2).run("answer everything")

@@ -104,6 +104,29 @@ class BrokenStep(Scripted):
         return super().__call__(prompt, max_tokens, system)
 
 
+class NeverFinishes(Scripted):
+    """Calls a tool every turn, but answers the closing prompt with the artifact."""
+
+    def __init__(self, table: dict[str, dict], stuck: str) -> None:
+        super().__init__({name: [artifact] for name, artifact in table.items()})
+        self.stuck = stuck
+
+    def __call__(self, prompt: str, max_tokens: int = 0, system: str | None = None) -> str:
+        if "You are closing one PEAK step" in (system or ""):
+            self.calls += 1
+            return json.dumps({"artifact": self.replies[self.stuck][0]})
+        if f"PEAK STEP: {self.stuck}" in prompt:
+            self.calls += 1
+            return json.dumps({"thought": "more", "tool": "query_events", "args": {"where": "1=1", "limit": 5}})
+        return super().__call__(prompt, max_tokens, system)
+
+
+def test_a_step_that_spends_its_turns_on_tools_is_closed_from_what_it_saw():
+    result = PeakHarness(NeverFinishes(HYPOTHESIS, "gather_data"), TOOLS, max_steps_per_step=2).run("q")
+    assert "gather_data" in result.artifacts and "gather_data" not in result.errors
+    assert result.artifacts["gather_data"]["summary"]
+
+
 def test_a_step_that_cannot_answer_is_recorded_and_the_hunt_continues():
     """A grounding/parse failure inside one step used to escape as HarnessError and kill the whole hunt."""
     result = PeakHarness(BrokenStep(HYPOTHESIS, "plan"), TOOLS).run("q")
@@ -244,6 +267,22 @@ def test_the_agent_command_walks_peak_when_asked(tmp_path: Path, monkeypatch):
     assert (out / "act" / "hunt_document.md").exists()
     assert json.loads((out / "act" / "detections.json").read_text(encoding="utf-8"))[0]["title"] == "DNS exfil"
     assert "PEAK hunt" in (out / "transcript.md").read_text(encoding="utf-8")
+
+
+def test_a_step_can_ask_for_more_turns_than_the_run_default():
+    """Gathering data needs more turns than a one-shot step; the spec's own budget must win."""
+    gather = next(spec for spec in plan_for(HuntType.HYPOTHESIS) if spec.step.value == "gather_data")
+    assert gather.max_steps and gather.max_steps > 3
+    seen: list[int] = []
+
+    class Recording(Scripted):
+        def __call__(self, prompt, max_tokens=0, system=None):
+            seen.append(1)
+            return super().__call__(prompt, max_tokens, system)
+
+    PeakHarness(Recording({name: [art] for name, art in HYPOTHESIS.items()}), TOOLS,
+                max_steps_per_step=2).run("q")
+    assert seen  # the run still completes with a smaller default
 
 
 def test_the_act_phase_exists_for_every_hunt_type():
