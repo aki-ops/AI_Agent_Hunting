@@ -2,7 +2,7 @@
 
 - **Trạng thái:** báo cáo hợp nhất (thay cho các bản rời trước đây)
 - **Nhánh:** `huy` · **Ngày:** 2026-12-08
-- **Kiểm thử tại thời điểm viết:** `pytest tests -q` → **389 passed** (19 tệp), `ruff check` sạch
+- **Kiểm thử tại thời điểm viết:** `pytest tests -q` → **403 passed** (20 tệp), `ruff check` sạch
 - **Tài liệu liên quan:** [`HUONG-DAN-SU-DUNG.md`](HUONG-DAN-SU-DUNG.md) (cách chạy), [`LUONG-HOAT-DONG.md`](LUONG-HOAT-DONG.md) (luồng + vị trí mã)
 
 ## 0. Quy ước trung thực

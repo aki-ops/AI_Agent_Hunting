@@ -6,7 +6,8 @@ removed; code and documents are in git history (`git checkout v6-engine-final`, 
 The current direction is Prepare-only from public PoCs (`main.py plan | bind | verify | check | schema`).
 The PoC -> Execute -> Act pipeline below is kept as a local lab harness on public BOTS v1 data; on top of it,
 `main.py agent` runs the base agent harness (`src/hunting/harness/`) against read-only local telemetry.
-Only three files live in `docs/` outside `docs/thesis/`: the report, the usage guide and the flow map.
+Five files live in `docs/` outside `docs/thesis/`: the report, the usage guide, the flow map, the handover
+(`BAN-GIAO.md`) and the Splunk adapter contract (`ADAPTER-SPLUNK.md`).
 
 ---
 
@@ -24,7 +25,8 @@ Only three files live in `docs/` outside `docs/thesis/`: the report, the usage g
 ## Documentation Integrity
 
 - Any change to the disposition rules in `recommend.py` must update `docs/BAO-CAO-TONG-HOP.md` and `tests/unit/test_pipeline.py`.
-- Keep `docs/` to three files (report, usage, flow map); fold new material into them instead of adding pages.
+- Keep `docs/` small: report, usage, flow map, handover, adapter contract. Fold new material into them instead of
+  adding pages.
 - `artifacts/` is run output (git-ignored). Verified sample results are copied to `results/`.
 - Never commit `.env` or secrets. `llm.py` writes only `${ENV}` placeholders into PEAK's `model_config.json`.
 

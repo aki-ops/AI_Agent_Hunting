@@ -72,7 +72,7 @@ Chạy thật với Log4Shell (CVE-2021-44228), `deepseek-flash`, không PEAK (`
 | S1 ngữ cảnh | 2 truy vấn: User-Agent của công cụ quét, đường dẫn trong PoC | mã (`core`) |
 | S2 nỗ lực khai thác | 1 truy vấn: chuỗi payload `${jndi:...}` và biến thể che giấu | mã (`core`) |
 | S3 hậu khai thác | 5 truy vấn: DNS và proxy tới tên miền out-of-band, tệp do PoC tạo (web và endpoint), tiến trình con bất thường của dịch vụ Java (có lọc tiến trình cha) | mã (`core`) |
-| L1, L2 gợi ý | 4 truy vấn: JNDI trong log ứng dụng, `JndiLookup`, kết nối cổng 1389/1099, tải tệp `.class` qua proxy | LLM, có nhãn, người chấp nhận từng cái |
+| L1, L2 gợi ý | 4 truy vấn: JNDI trong log ứng dụng, `JndiLookup`, kết nối cổng 1403/1099, tải tệp `.class` qua proxy | LLM, có nhãn, người chấp nhận từng cái |
 | Độ phủ | 6 truy vấn `tstats` kiểm tra nguồn có dữ liệu không (rỗng không có nghĩa là sạch) | mã |
 | Quy trình | 27 bước `R0..R26` (8 bước tuỳ chọn cho gợi ý LLM), 14 bước có câu hỏi chỉ người trả lời được (5 cổng cuối giai đoạn) | mã |
 
@@ -96,7 +96,7 @@ PoC/CVE công khai ─► gather ─┬─► CORE (mã, tất định) ──�
 
 **Kiểm tra quy trình trên nhiều PoC.** `python main.py check --plan plan.json --fuzz 300` kiểm 20 quy tắc (14 cho kế hoạch, 6 cho `verify` bằng 300 bộ kết quả ngẫu nhiên); 4 PoC đều đạt 20/20 sau khi sửa các lỗi tìm được. Định nghĩa "quy trình đạt chuẩn", cách từ PoC ra kế hoạch (có tách chuỗi tấn công không), cách lấy chỉ mục Splunk và số token mỗi lượt (khoảng 14–17 nghìn khi bỏ PEAK, khoảng 104 nghìn khi có PEAK, 0 cho `bind`/`verify`/`check`): [`docs/BAO-CAO-TONG-HOP.md`](docs/BAO-CAO-TONG-HOP.md).
 
-Kiểm thử: 389 test pass. Kế hoạch bằng `--offline` (không LLM) chạy được toàn bộ; xem [`docs/HUONG-DAN-SU-DUNG.md`](docs/HUONG-DAN-SU-DUNG.md).
+Kiểm thử: 403 test pass. Kế hoạch bằng `--offline` (không LLM) chạy được toàn bộ; xem [`docs/HUONG-DAN-SU-DUNG.md`](docs/HUONG-DAN-SU-DUNG.md).
 
 ## Cài đặt (Python ≥ 3.12)
 
@@ -206,7 +206,8 @@ ruff check .
 | `src/hunting/recommend.py` | luật khuyến nghị + advisor |
 | `src/hunting/pipeline.py`, `cli.py`, `report.py` | điều phối, CLI, báo cáo |
 | `pocs/` | PoC mẫu (BOTS v1) |
-| `docs/` (3 tệp) | `BAO-CAO-TONG-HOP.md` (báo cáo + kế hoạch), `HUONG-DAN-SU-DUNG.md` (cách chạy), `LUONG-HOAT-DONG.md` (luồng + vị trí mã) |
+| `docs/` (5 tệp) | `BAO-CAO-TONG-HOP.md` (báo cáo + kế hoạch), `HUONG-DAN-SU-DUNG.md` (cách chạy), `LUONG-HOAT-DONG.md` (luồng + vị trí mã), `BAN-GIAO.md` (bàn giao), `ADAPTER-SPLUNK.md` (hợp đồng adapter) |
+| `tests/contract/` | bộ test bắt buộc cho adapter telemetry mới (chạy với CDB; thêm nhánh cho Splunk) |
 | `src/hunting/intel/`, `src/hunting/plan/`, `plan_cli.py` | hướng Prepare-only: tình báo công khai → `HuntPlan` → `verify` (xem `docs/LUONG-HOAT-DONG.md`) |
 | `configs/families.yaml` | họ sản phẩm → tiến trình cha, để một site tự sửa/tự thêm mà không đọc mã (tuỳ chọn; thiếu tệp vẫn chạy) |
 | `src/hunting/harness/` | **harness nền**: `loop.py` là vòng lặp có chặn `LLM → JSON một bước → tool → quan sát → tiếp`, sửa lời gọi hỏng, chặn gọi trùng, transcript + trace, không chứa tool nghiệp vụ. `peak.py` thêm **quy trình PEAK**: Phase/Step, 3 hunt type, schema artifact từng bước, cổng duyệt, `--stop-after`/`--resume` |

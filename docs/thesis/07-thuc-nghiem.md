@@ -177,7 +177,7 @@ Cache bỏ bước tốn nhất (hai phần PEAK) và cho đúng cùng bảng AB
 
 ## 7.6. Kiểm thử đơn vị và tính hồi quy
 
-Bộ kiểm thử có 389 bài trên 19 tệp, tất cả đạt; `ruff` không báo lỗi. Tám bài kiểm thử Splunk thật đã đi cùng adapter, chỉ còn ở commit `4dace56`. Hai nhóm bài có ý nghĩa cho luận văn.
+Bộ kiểm thử có 403 bài trên 20 tệp, tất cả đạt; `ruff` không báo lỗi. Tám bài kiểm thử Splunk thật đã đi cùng adapter, chỉ còn ở commit `4dace56`. Hai nhóm bài có ý nghĩa cho luận văn.
 
 - **Bất biến kiến trúc được khoá bằng kiểm thử:** chuỗi một phần không escalate; judge dưới ngưỡng không đổi luật; kết quả rỗng khi thiếu nguồn cho `COLLECT_DATA_THEN_RERUN`; advisor lỗi không đổi `disposition`; khoá API không có trong cấu hình.
 - **Bài hồi quy cho lỗi thật:** `EQUALS` không khớp `splunk-powershell.exe`; `EXISTS` rỗng không khớp; `retry_async` thành công sau lỗi thoáng qua và ném lại lỗi dai dẳng; CLI chạy được khi không có `.env`; phạm vi host rỗng được ghi nhận và chạy lại không lọc host (cả nhánh không hit và nhánh có hit ở host khác); báo cáo ghi `hiển thị / tổng`; `MATCHES` với regex thật tìm được; `EXISTS` không bị che bởi giới hạn quét.
@@ -264,14 +264,14 @@ Vòng `verify` được thử với `ResultBundle` do tác giả dựng tay (nê
 
 ### 7.10.5. Phiên bản 0.4: độc lập mô hình, quy trình và gắn truy vấn
 
-Các phép thử sau chạy bằng 389 kiểm thử tự động và các lần chạy thật trên CVE-2021-44228.
+Các phép thử sau chạy bằng 403 kiểm thử tự động và các lần chạy thật trên CVE-2021-44228.
 
 - **Độc lập mô hình (đã đo ở mức không có LLM).** Với Log4Shell, ba cấu hình cho cùng `core_digest` `ab80eec6…` và cùng `plan_digest`: `--offline`, LLM lỗi xác thực (khoá hết hạn, HTTP 401), và ba mô hình miễn phí bị từ chối (HTTP 404 hết công suất). Trong kiểm thử tự động, năm cấu hình giả lập (mô hình mạnh, yếu, nói lan man, sập, không mô hình) cho phần lõi giống hệt và cùng quyết định `verify` trên cùng kết quả thực thi.
 - **Gắn truy vấn.** `bind` bị thử với `index=*`, `_internal`, thiếu ánh xạ cho một nguồn, cửa sổ 200 ngày và cửa sổ trong tương lai; cả năm trường hợp đều bị từ chối và không ghi file. Một lần gắn hợp lệ cho 12 truy vấn với mốc thời gian dạng epoch tuyệt đối.
 - **Xác minh bằng kết quả giả lập.** Năm kịch bản (chưa ký, sai digest, đã ký và sạch, đã ký có sự kiện giai đoạn `impact`, đã ký có sự kiện giai đoạn `indicator`) cho lần lượt `REJECT_RESULTS`, `REJECT_RESULTS`, `ACCEPT_NO_EVIDENCE`, `ESCALATE_AFFECTED`, `REFINE`. Kịch bản cuối tạo vòng hai với `plan_digest` mới.
 - **Lỗi thật được phát hiện.** Khi NVD mất DNS giữa chừng, CVE do người dùng yêu cầu bị thay bằng một CVE được README nhắc tới; đã sửa để CVE yêu cầu luôn là CVE chính. Phần lõi ban đầu nhận cả biểu thức chính quy (`Java/.*`) và biến trong mã PoC (`{self.secret}`) làm dấu vết; đã lọc.
 
-- **Có LLM thật (Log4Shell, `--no-peak`, API DeepSeek).** Hai mô hình được chạy trên cùng tình báo: `deepseek-flash` (2 lời gọi, 16.839 token) và `deepseek-v4-pro` (1 lời gọi, 14.846 token). Cả hai cho **cùng `core_digest` `ab80eec6…`** với cấu hình không LLM, trong khi `plan_digest` khác nhau (`a2d86471…` và `d51b5cc9…`) vì gợi ý khác nhau. Lõi gồm 3 giai đoạn, 8 truy vấn; `flash` thêm 4 truy vấn gợi ý (JNDI trong log ứng dụng, `javax.naming`/`JndiLookup`, cổng 1389/1099 trên nguồn mạng, tải tệp `.class` qua proxy), `pro` thêm 2 truy vấn (kết nối cổng 1389/1099, chuỗi `${jndi:ldap|rmi|dns://` trong log ứng dụng). Mọi gợi ý đều qua bộ kiểm tra và gắn được bằng `bind --accept-llm L1,L2`; không gợi ý nào bị loại. Ý nghĩa: mô hình khác nhau cho gợi ý khác nhau, nhưng phần quyết định không đổi.
+- **Có LLM thật (Log4Shell, `--no-peak`, API DeepSeek).** Hai mô hình được chạy trên cùng tình báo: `deepseek-flash` (2 lời gọi, 16.839 token) và `deepseek-v4-pro` (1 lời gọi, 14.846 token). Cả hai cho **cùng `core_digest` `ab80eec6…`** với cấu hình không LLM, trong khi `plan_digest` khác nhau (`a2d86471…` và `d51b5cc9…`) vì gợi ý khác nhau. Lõi gồm 3 giai đoạn, 8 truy vấn; `flash` thêm 4 truy vấn gợi ý (JNDI trong log ứng dụng, `javax.naming`/`JndiLookup`, cổng 1403/1099 trên nguồn mạng, tải tệp `.class` qua proxy), `pro` thêm 2 truy vấn (kết nối cổng 1403/1099, chuỗi `${jndi:ldap|rmi|dns://` trong log ứng dụng). Mọi gợi ý đều qua bộ kiểm tra và gắn được bằng `bind --accept-llm L1,L2`; không gợi ý nào bị loại. Ý nghĩa: mô hình khác nhau cho gợi ý khác nhau, nhưng phần quyết định không đổi.
 - **Sự cố cấu hình khi chạy.** Lần đầu gợi ý LLM bị bỏ qua vì tệp `.env` đặt `LLM_MAX_TOKENS` vượt giới hạn của API (400 `Invalid max_tokens`); kế hoạch vẫn ra đủ phần lõi và ghi lý do vào mục "Đã loại bỏ / ghi chú". Chạy lại với `LLM_MAX_TOKENS=16000` thì thành công. Đây cũng là một lần quan sát thực tế cho tính chất "LLM lỗi thì lõi không đổi".
 
 **Chưa kiểm chứng:** mới có một CVE được chạy với hai mô hình cùng một họ (DeepSeek), chưa so mô hình của nhiều hãng; chưa đánh giá gợi ý nào bắt đúng tấn công thật. Chưa có Splunk thật.
