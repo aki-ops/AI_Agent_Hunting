@@ -118,6 +118,21 @@ _count.label = "integer >= 0"
 
 NON_EMPTY = _list(1)
 VERDICTS = ("benign", "suspicious", "malicious", "inconclusive")
+_WRITING_COMMANDS = ("delete", "outputlookup", "collect", "sendemail", "script")
+
+
+def _detection(value: Any) -> str | None:
+    """One detection-as-code item: a title and a read-only search."""
+    if not isinstance(value, dict):
+        return "must be an object with title and search"
+    if not str(value.get("title") or "").strip():
+        return "needs a non-empty title"
+    search = str(value.get("search") or value.get("spl") or "").strip()
+    if not search:
+        return "needs a non-empty search"
+    if bad := [name for name in _WRITING_COMMANDS if name in search.lower()]:
+        return "search uses a writing command: " + ", ".join(bad)
+    return None
 
 
 # --- steps ---------------------------------------------------------------------------------
@@ -131,6 +146,7 @@ class StepSpec:
     phase: Phase
     instruction: str
     fields: dict[str, Callable[[Any], str | None]]
+    item_checks: dict[str, Callable[[Any], str | None]] = field(default_factory=dict)
     optional_fields: tuple[str, ...] = ()  # validated when present, but not required
     optional: bool = False
     tools: tuple[str, ...] | None = None  # None = no tool needed for this step
@@ -202,7 +218,8 @@ def _act_steps() -> tuple[StepSpec, ...]:
         StepSpec(PeakStep.CREATE_DETECTIONS, Phase.ACT,
                  "Turn the validated behaviour into detection-as-code: a title, a read-only search, and the "
                  "technique. An empty list is allowed when nothing is worth detecting yet.",
-                 {"detections": _list(), "summary": _str}, gated=True),
+                 {"detections": _list(), "summary": _str}, gated=True,
+                 item_checks={"detections": _detection}),
         StepSpec(PeakStep.RE_ADD_TO_BACKLOG, Phase.ACT,
                  "List topical follow-ups this hunt opened but did not answer, for the next hunt.",
                  {"topics": _list()}, optional=True),
@@ -316,6 +333,11 @@ def validate_artifact(spec: StepSpec, payload: Any) -> list[str]:
         problem = check(payload[name])
         if problem:
             problems.append(f"field {name!r} {problem}")
+            continue
+        if (item_check := spec.item_checks.get(name)) and isinstance(payload[name], list):
+            for index, item in enumerate(payload[name], 1):
+                if item_problem := item_check(item):
+                    problems.append(f"{name}[{index}] {item_problem}")
     return problems
 
 
@@ -342,11 +364,18 @@ class PeakResult:
     skipped: list[str] = field(default_factory=list)
     failed: list[str] = field(default_factory=list)
     turns: int = 0
+    steps: list[Any] = field(default_factory=list)  # inner harness steps, for the evaluator
+    grounding: dict[str, Any] = field(default_factory=dict)
 
     @property
     def complete(self) -> bool:
         """A hunt that lost a step is not complete, even when the process walked to the end."""
         return self.stopped == "complete" and not self.errors
+
+    @property
+    def answer(self) -> str:
+        """What the evaluator scores: the hunt document, or the analysis summary when there is no document yet."""
+        return self.deliverables().get("hunt_document") or self.artifacts.get("analyze", {}).get("summary", "")
 
     def deliverables(self) -> dict[str, Any]:
         """The four things PEAK says a hunt must leave behind, plus the escalation when there is one."""
@@ -440,6 +469,8 @@ class PeakHarness:
         self.max_tools_per_step = max_tools_per_step
         self.require_grounding = require_grounding  # None = require it exactly on steps that have tools
         self.deadline_s = deadline_s if deadline_s and deadline_s > 0 else None
+        self._steps: list[Any] = []
+        self._grounding: dict[str, Any] = {"checked": False, "grounded": True, "citations": 0}
 
     # -- state: a paused hunt continues, it is not restarted ---------------------------------
     def _load(self) -> dict[str, Any]:
@@ -543,6 +574,11 @@ class PeakHarness:
                 problems, turns = [f"the step did not produce a usable reply: {type(exc).__name__}: {exc}"], turns + 1
                 continue
             turns += len(result.steps)
+            self._steps.extend(result.steps)
+            if ground := getattr(result, "grounding", None):
+                self._grounding["checked"] = self._grounding["checked"] or bool(ground.get("checked"))
+                self._grounding["citations"] += int(ground.get("citations") or 0)
+                self._grounding["grounded"] = self._grounding["grounded"] and bool(ground.get("grounded", True))
             if result.stopped != "final":
                 if (payload := self._conclude(spec, task, result)) is not None and not validate_artifact(spec, payload):
                     return payload, [], turns + 1
@@ -561,6 +597,8 @@ class PeakHarness:
             return artifact, review, [], 0
         decision = self.approve(spec, artifact)
         review.update({"decision": decision.decision, "note": decision.note, "reviewer": decision.reviewer})
+        if decision.decision == "pending":  # a person has not decided yet: keep the artifact and stop here
+            return artifact, review, [], 0
         if decision.decision == "edited" and decision.artifact is not None:
             return decision.artifact, review, [], 0
         if decision.decision == "rejected":
@@ -570,8 +608,25 @@ class PeakHarness:
         return artifact, review, [], 0
 
     # -- the process ------------------------------------------------------------------------
-    def _record(self, result: PeakResult, spec: StepSpec, question: str, artifacts: dict[str, Any]) -> None:
-        """Run one step and fold the outcome (artifact, review, error, failed list) into the result."""
+    def _record(self, result: PeakResult, spec: StepSpec, question: str, artifacts: dict[str, Any]) -> bool:
+        """Run one step and fold the outcome into the result. -> True when a gate is still waiting for a person."""
+        existing = result.artifacts.get(spec.step.value)
+        meta = (existing or {}).get("_meta") or {}
+        review = meta.get("review") or {}
+        if existing and review.get("decision") == "pending" and self.approve is not None:
+            decision = self.approve(spec, {key: value for key, value in existing.items() if key != "_meta"})
+            if decision.decision == "pending":
+                return True
+            review.update({"decision": decision.decision, "reviewer": decision.reviewer, "note": decision.note})
+            result.reviews[spec.step.value] = review
+            if decision.decision == "edited" and decision.artifact is not None:
+                result.artifacts[spec.step.value] = {**decision.artifact, "_meta": meta}
+                return False
+            if decision.decision != "rejected":
+                return False
+            question = f"{question}\n\nA reviewer rejected the previous artifact: {decision.note}"
+            result.artifacts.pop(spec.step.value, None)
+
         artifact, problems, turns = self._run_step(spec, question, artifacts)
         result.turns += turns
         review = {"required": spec.gated, "decision": "", "reviewer": "", "note": ""}
@@ -584,12 +639,13 @@ class PeakHarness:
             result.errors[spec.step.value] = problems
             if spec.step.value not in result.failed:
                 result.failed.append(spec.step.value)
-            return
+            return False
         result.errors.pop(spec.step.value, None)
         if spec.step.value in result.failed:
             result.failed.remove(spec.step.value)
         artifact["_meta"] = {"phase": spec.phase.value, "gated": spec.gated, "review": review}
         result.artifacts[spec.step.value] = artifact
+        return review["decision"] == "pending"
 
     def run(self, question: str) -> PeakResult:
         plan = [spec for spec in plan_for(self.hunt_type) if spec.step.value not in self.skipped]
@@ -602,6 +658,8 @@ class PeakHarness:
         )
         cursor = int(state.get("cursor") or 0)
         started = time.monotonic()
+        result.steps = self._steps
+        result.grounding = self._grounding
 
         while cursor < len(plan):
             spec = plan[cursor]
@@ -614,7 +672,11 @@ class PeakHarness:
                 self._save(result, cursor)
                 return result
 
-            self._record(result, spec, question, result.artifacts)
+            paused = self._record(result, spec, question, result.artifacts)
+            if paused:
+                result.stopped = "paused"
+                self._save(result, cursor)
+                return result
             cursor += 1
             self._save(result, cursor)
 

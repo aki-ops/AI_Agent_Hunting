@@ -177,7 +177,7 @@ Cache bỏ bước tốn nhất (hai phần PEAK) và cho đúng cùng bảng AB
 
 ## 7.6. Kiểm thử đơn vị và tính hồi quy
 
-Bộ kiểm thử có 377 bài trên 18 tệp, tất cả đạt; `ruff` không báo lỗi. Tám bài kiểm thử Splunk thật đã đi cùng adapter, chỉ còn ở commit `4dace56`. Hai nhóm bài có ý nghĩa cho luận văn.
+Bộ kiểm thử có 381 bài trên 18 tệp, tất cả đạt; `ruff` không báo lỗi. Tám bài kiểm thử Splunk thật đã đi cùng adapter, chỉ còn ở commit `4dace56`. Hai nhóm bài có ý nghĩa cho luận văn.
 
 - **Bất biến kiến trúc được khoá bằng kiểm thử:** chuỗi một phần không escalate; judge dưới ngưỡng không đổi luật; kết quả rỗng khi thiếu nguồn cho `COLLECT_DATA_THEN_RERUN`; advisor lỗi không đổi `disposition`; khoá API không có trong cấu hình.
 - **Bài hồi quy cho lỗi thật:** `EQUALS` không khớp `splunk-powershell.exe`; `EXISTS` rỗng không khớp; `retry_async` thành công sau lỗi thoáng qua và ném lại lỗi dai dẳng; CLI chạy được khi không có `.env`; phạm vi host rỗng được ghi nhận và chạy lại không lọc host (cả nhánh không hit và nhánh có hit ở host khác); báo cáo ghi `hiển thị / tổng`; `MATCHES` với regex thật tìm được; `EXISTS` không bị che bởi giới hạn quét.
@@ -264,7 +264,7 @@ Vòng `verify` được thử với `ResultBundle` do tác giả dựng tay (nê
 
 ### 7.10.5. Phiên bản 0.4: độc lập mô hình, quy trình và gắn truy vấn
 
-Các phép thử sau chạy bằng 377 kiểm thử tự động và các lần chạy thật trên CVE-2021-44228.
+Các phép thử sau chạy bằng 381 kiểm thử tự động và các lần chạy thật trên CVE-2021-44228.
 
 - **Độc lập mô hình (đã đo ở mức không có LLM).** Với Log4Shell, ba cấu hình cho cùng `core_digest` `ab80eec6…` và cùng `plan_digest`: `--offline`, LLM lỗi xác thực (khoá hết hạn, HTTP 401), và ba mô hình miễn phí bị từ chối (HTTP 404 hết công suất). Trong kiểm thử tự động, năm cấu hình giả lập (mô hình mạnh, yếu, nói lan man, sập, không mô hình) cho phần lõi giống hệt và cùng quyết định `verify` trên cùng kết quả thực thi.
 - **Gắn truy vấn.** `bind` bị thử với `index=*`, `_internal`, thiếu ánh xạ cho một nguồn, cửa sổ 200 ngày và cửa sổ trong tương lai; cả năm trường hợp đều bị từ chối và không ghi file. Một lần gắn hợp lệ cho 12 truy vấn với mốc thời gian dạng epoch tuyệt đối.

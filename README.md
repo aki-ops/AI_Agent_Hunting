@@ -96,7 +96,7 @@ PoC/CVE công khai ─► gather ─┬─► CORE (mã, tất định) ──�
 
 **Kiểm tra quy trình trên nhiều PoC.** `python main.py check --plan plan.json --fuzz 300` kiểm 20 quy tắc (14 cho kế hoạch, 6 cho `verify` bằng 300 bộ kết quả ngẫu nhiên); 4 PoC đều đạt 20/20 sau khi sửa các lỗi tìm được. Định nghĩa "quy trình đạt chuẩn", cách từ PoC ra kế hoạch (có tách chuỗi tấn công không), cách lấy chỉ mục Splunk và số token mỗi lượt (khoảng 14–17 nghìn khi bỏ PEAK, khoảng 104 nghìn khi có PEAK, 0 cho `bind`/`verify`/`check`): [`docs/BAO-CAO-TONG-HOP.md`](docs/BAO-CAO-TONG-HOP.md).
 
-Kiểm thử: 377 test pass. Kế hoạch bằng `--offline` (không LLM) chạy được toàn bộ; xem [`docs/HUONG-DAN-SU-DUNG.md`](docs/HUONG-DAN-SU-DUNG.md).
+Kiểm thử: 381 test pass. Kế hoạch bằng `--offline` (không LLM) chạy được toàn bộ; xem [`docs/HUONG-DAN-SU-DUNG.md`](docs/HUONG-DAN-SU-DUNG.md).
 
 ## Cài đặt (Python ≥ 3.12)
 
@@ -151,7 +151,8 @@ python main.py agent --task "was host X attacked on 2016-08-10?" --redact --max-
 # -> artifacts/agent/<thời gian>/transcript.md + result.json, trace ở artifacts/traces/agent.jsonl
 # --redact-domains: che thêm tên miền (chỉ dùng khi tên miền là dữ liệu nhạy cảm)
 
-python main.py agent --peak --hunt-type hypothesis --task "is ws01 exfiltrating over DNS?"
+python main.py agent --peak --hunt-type hypothesis --task "is ws01 exfiltrating over DNS?" --stop-after act
+python main.py agent --peak --task "..." --approve decisions.json   # duyệt từng cổng, dừng nếu chưa có quyết định
 # -> quy trình PEAK đủ 3 pha: result.json (artifacts/errors/deliverables) + act/hunt_document.md, act/detections.json
 # --stop-after act chỉ dừng TRƯỚC pha Act (để duyệt phần Execute); muốn có act/ thì chạy hết.
 

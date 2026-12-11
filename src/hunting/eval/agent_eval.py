@@ -190,8 +190,8 @@ def run_tasks(
         ):
             failures.append("final answer was not grounded in a cited observation")
         rows.append(TaskRow(
-            id=task.id, ok=passed and not failures and result.stopped == "final", stopped=result.stopped,
-            steps=len(result.steps), tokens=(usage() - before) if usage else 0,
+            id=task.id, ok=passed and not failures and result.stopped in ("final", "complete"),
+            stopped=result.stopped, steps=len(result.steps), tokens=(usage() - before) if usage else 0,
             failures=failures, answer=result.answer,
         ))
     return rows
@@ -200,7 +200,7 @@ def run_tasks(
 def summarise(rows: Iterable[TaskRow]) -> dict[str, Any]:
     rows = list(rows)
     total = len(rows)
-    answered = [row for row in rows if row.stopped == "final"]
+    answered = [row for row in rows if row.stopped in ("final", "complete")]
     return {
         "tasks": total,
         "passed": sum(1 for row in rows if row.ok),

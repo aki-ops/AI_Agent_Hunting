@@ -297,5 +297,6 @@ python main.py agent --peak --hunt-type hypothesis --task "..." --out artifacts/
 | `--hunt-type` | `hypothesis` | `hypothesis`, `baseline`, `math` (M-ATH); mỗi loại có bộ bước riêng |
 | `--stop-after` | (không) | dừng trước một pha hoặc một bước để người duyệt; `--resume` chạy tiếp |
 | `--skip` | (không) | bỏ bước tuỳ chọn |
+| `--approve` | (không) | file JSON quyết định từng cổng; thiếu quyết định thì hunt dừng `paused`, `--resume` áp quyết định |
 
 Kết quả ở `artifacts/agent/<giờ>/`: `transcript.md` và `result.json` (có `run_id`, `evidence`, `grounding`, `human_review`). Mã thoát: `0` có `final`, `6` hết bước/ngân sách/hạn, `2` thiếu CSDL, `3` không dựng được LLM, `4` model không trả lời hợp lệ sau số lần sửa. Đọc transcript như một người duyệt: câu trả lời có `evidence` trỏ về `obs_id` nào, và những dòng `numbers_unverified` có đáng kiểm tay không.

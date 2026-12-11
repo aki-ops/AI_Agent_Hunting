@@ -835,43 +835,60 @@ class CdbAdapter:
             if not self.read_only:
                 self._conn.set_authorizer(None)
 
-    def select_rows(self, where: str = "1=1", limit: int = 50) -> list[dict[str, Any]]:
+    def select_rows(self, where: str = "1=1", limit: int = 50,
+                    earliest: str | None = None, latest: str | None = None) -> list[dict[str, Any]]:
         """Read-only rows for the agent's query tool.
 
         ``where`` comes from an LLM, so the statement is built here (never passed in whole) and a second statement
         cannot be smuggled in. A compound SELECT is refused as well: ``WHERE 1=0 UNION SELECT ...`` would let a
         caller fabricate rows that never existed in the telemetry. ``limit`` is clamped, so one call cannot pull
-        the table into a prompt.
+        the table into a prompt. ``earliest``/``latest`` are bound parameters, not text pasted into the filter.
         """
-        clause = self._checked_where(where)
+        clause, params = self._window(self._checked_where(where), earliest, latest)
         rows = max(1, min(int(limit or 50), 200))
         sql = (
             f"SELECT {', '.join(self._AGENT_COLUMNS)} FROM events WHERE {clause} "
             "ORDER BY timestamp LIMIT ?"
         )
-        return self._read(sql, (rows,))
+        return self._read(sql, (*params, rows))
 
-    def count_events(self, where: str = "1=1", group_by: str = "", limit: int = 20) -> dict[str, Any]:
+    def count_events(self, where: str = "1=1", group_by: str = "", limit: int = 20,
+                     earliest: str | None = None, latest: str | None = None) -> dict[str, Any]:
         """Count matching rows, optionally grouped by one low-cardinality column.
 
         Counting in SQL is exact and keeps the prompt small; asking the model to page through rows and add them up
         both burns tokens and invites arithmetic mistakes.
         """
-        clause = self._checked_where(where)
+        clause, params = self._window(self._checked_where(where), earliest, latest)
         column = str(group_by or "").strip()
         if column and column not in self._GROUP_COLUMNS:
             raise ValueError(f"group_by must be one of: {', '.join(self._GROUP_COLUMNS)}")
         rows = max(1, min(int(limit or 20), 50))
         if not column:
             sql = f"SELECT COUNT(*) AS rows FROM events WHERE {clause}"
-            return {"where": clause, "group_by": None, "rows": int(self._read(sql)[0]["rows"])}
+            return {"where": clause, "group_by": None, "rows": int(self._read(sql, params)[0]["rows"])}
         sql = (
             f'SELECT "{column}" AS value, COUNT(*) AS rows FROM events WHERE {clause} '
             "GROUP BY 1 ORDER BY 2 DESC, 1 ASC LIMIT ?"
         )
-        found = self._read(sql, (rows + 1,))
+        found = self._read(sql, (*params, rows + 1))
         groups = [{"value": row["value"], "rows": int(row["rows"])} for row in found[:rows]]
         return {"where": clause, "group_by": column, "groups": groups, "truncated": len(found) > rows}
+
+    _ISO = re.compile(r"^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}Z?)?$")
+
+    def _window(self, clause: str, earliest: str | None, latest: str | None) -> tuple[str, list[Any]]:
+        """AND a bound time window into the filter; values are parameters, so they cannot inject SQL."""
+        params: list[Any] = []
+        for name, value in (("earliest", earliest), ("latest", latest)):
+            if value is None or not str(value).strip():
+                continue
+            text = str(value).strip()
+            if not self._ISO.match(text):
+                raise ValueError(f"{name} must be ISO-8601 (YYYY-MM-DD or YYYY-MM-DDTHH:MM:SSZ): {text[:30]}")
+            clause += f" AND timestamp {'>=' if name == 'earliest' else '<='} ?"
+            params.append(text)
+        return clause, params
 
     def identity_values(self, *, include_domains: bool = False) -> dict[str, list[str]]:
         """Distinct host/user values, used to mask identifiers that appear before the first row is read.

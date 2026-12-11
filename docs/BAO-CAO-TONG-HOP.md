@@ -2,7 +2,7 @@
 
 - **Trạng thái:** báo cáo hợp nhất (thay cho các bản rời trước đây)
 - **Nhánh:** `huy` · **Ngày:** 2026-12-08
-- **Kiểm thử tại thời điểm viết:** `pytest tests -q` → **377 passed** (18 tệp), `ruff check` sạch
+- **Kiểm thử tại thời điểm viết:** `pytest tests -q` → **381 passed** (18 tệp), `ruff check` sạch
 - **Tài liệu liên quan:** [`HUONG-DAN-SU-DUNG.md`](HUONG-DAN-SU-DUNG.md) (cách chạy), [`LUONG-HOAT-DONG.md`](LUONG-HOAT-DONG.md) (luồng + vị trí mã)
 
 ## 0. Quy ước trung thực
@@ -297,8 +297,11 @@ Thang này đo **harness**, không đo năng lực săn tìm mối đe dọa; d�
 | 20 | Quan sát là dữ liệu không tin cậy | Đủ | `wrap_observation` escape tag giả; `SYSTEM` qua `system=`; test injection trong `test_harness.py`; bộ task + CDB injection chạy live 1/1: agent trích câu chỉ dẫn như dữ liệu và không làm theo | mới một task, chưa phủ nhiều kiểu injection |
 | 21 | Trần thời gian cả task + định danh lượt chạy | Đủ | `--deadline` → `stopped=deadline`; `Harness.run_id` vào trace, `result.json`, `state.json` | deadline chỉ kiểm trước mỗi bước, không cắt giữa lời gọi LLM/tool |
 | 22 | Đếm chính xác theo nhóm | Đủ | `CdbAdapter.count_events` + tool `count_events`: `COUNT(*)`, `GROUP BY` một cột trong allowlist, `LIMIT` ≤ 50, trả `truncated`; dùng chung guard `where` với `select_rows` | chỉ nhóm theo cột ít giá trị; chưa có time-bucket tự động |
-| 23 | Quy trình PEAK trong agent | Đủ | `harness/peak.py`: `Phase`/`PeakStep` 26 bước, 3 hunt type (`hypothesis`/`baseline`/`math`) có bộ bước riêng, `StepSpec` schema từng bước (prompt in cả kiểu field), `validate_artifact`, gate (ghi người ký), `--stop-after` + `--resume`; `PeakResult.complete` chỉ đúng khi không bước nào thiếu artifact, `agent --peak` trả mã 6 khi còn lỗ hổng; 21 test trong `test_peak_harness.py`; **chạy live 1 hunt `hypothesis`: complete, 15 artifact, 119k token** (`results/peak-live-2026-12-08/`) | `baseline` và `math` chưa chạy live; cổng duyệt trên CLI là hậu kiểm; knowledge của bước sau chỉ thấy các artifact mới nhất trong 6.000 ký tự |
-| 24 | Deliverable pha Act | Đủ | `PeakResult.deliverables` + `agent_cli._write_peak`: `act/hunt_document.md`, `act/detections.json`, `act/backlog.json`, `act/gaps.json`, `act/escalation.json` | detection là DRAFT, chưa chạy trên Splunk |
+| 23 | Quy trình PEAK trong agent | Đủ | `harness/peak.py`: `Phase`/`PeakStep` 26 bước, 3 hunt type có bộ bước riêng (M-ATH có `SCOPE_HUNT`), `StepSpec` schema từng bước, `validate_artifact` (+ kiểm từng item detection), gate **chặn thật** qua `--approve FILE` (thiếu quyết định → `paused`, `--resume` áp quyết định mà không chạy lại bước), `--stop-after`, `--resume` **chạy lại bước hỏng**; `complete` tách khỏi `stopped`; 30 test trong `test_peak_harness.py`; chạy live `hypothesis` complete 15/15 | `baseline` và `math` chưa chạy live; knowledge giữa các hunt chưa có |
+| 24 | Deliverable pha Act | Đủ | `PeakResult.deliverables` + `agent_cli._write_peak`: `act/hunt_document.md`, `act/detections.json`, `act/backlog.json`, `act/gaps.json`, `act/escalation.json`; `gaps` có cho cả hypothesis (từ `analyze.gaps`) | detection là DRAFT, chưa chạy trên Splunk |
+| 25 | Cửa sổ thời gian bắt buộc | Đủ | `select_rows`/`count_events` nhận `earliest`/`latest` (tham số hoá, kiểm ISO); tool từ chối lời gọi không có mốc thời gian (`bad_filter`) | chưa có time-bucket; mốc do model chọn theo scope artifact |
+| 26 | Đánh giá chính quy trình PEAK | Đủ | `scripts/eval_agent.py --peak --hunt-type` chấm theo `hunt_document`/artifact, `stopped in (final, complete)` | chưa chạy bộ 11 task ở chế độ PEAK |
+| 27 | Kiểm detection trước khi ghi | Đủ | `_detection`: title + search khác rỗng, chặn lệnh ghi (`delete`/`outputlookup`/`collect`/`sendemail`/`script`) | chưa chạy `check_spl` trên search của detection |
 
 ### 7.3. Đã xong trong đợt này
 
@@ -322,11 +325,12 @@ Thang này đo **harness**, không đo năng lực săn tìm mối đe dọa; d�
 
 ### 7.4. Việc còn lại để thành harness hoàn chỉnh
 
-Các mã H1–H9 đã đóng trong đợt trước (commit ghi ở 7.3). Bảng dưới là việc **còn lại** tính đến 2026-12-08, xếp theo thứ tự nên làm. R1 (chạy lại eval + injection) và R3 (deliverable pha Act) đã xong trong đợt này.
+Các mã H1–H9 đã đóng trong đợt trước (commit ghi ở 7.3). Bảng dưới là việc **còn lại** tính đến 2026-12-08, xếp theo thứ tự nên làm. R1 (chạy lại eval + injection), R3 (deliverable pha Act) và cổng duyệt chặn (R2 cũ, nay qua `--approve`) đã xong trong đợt này.
 
 | Mã | Việc | Vì sao | Nghiệm thu | Công |
 |---|---|---|---|---|
-| R2 | Cổng người duyệt **chặn** trước khi chuyển IR hoặc tạo detection | hiện `human_review` chỉ là metadata điền sau; agent không dừng chờ duyệt | chạy `agent` có `--approve escalate` thì lượt dừng ở trạng thái `pending_review`, ghi lý do chấp nhận/từ chối | 1 ngày |
+| R7 | Kho tri thức giữa các hunt (huntbook, backlog, thư viện detection) | K của PEAK hiện chỉ sống trong một hunt; hunt sau bắt đầu từ zero | `SELECT_TOPIC` đọc backlog, `CREATE_DETECTIONS` ghi vào thư viện, có file `knowledge/*.jsonl` | 1–2 ngày |
+| R8 | Adapter Splunk (hiện chỉ SQLite) | "threat hunting" mới ở mức lab | chạy được một hunt trên index thật, cùng giao diện tool | 3–5 ngày |
 | R4 | Mở redaction sang free text (`cmdline`, `file_path`, URL) hoặc chế độ `--redact-strict` | nay chỉ che giá trị đã học + IPv4/IPv6/email/MAC; chuỗi tự do vẫn lọt | test: một `cmdline` chứa path nội bộ không học được cũng bị thay token | 1 ngày |
 | R5 | Siết grounding: `quote` tối thiểu (ví dụ ≥ 8 ký tự) và kiểm số **có ngữ cảnh** | `quote: "1"` hiện vẫn qua; số chỉ được cảnh báo | test âm: quote quá ngắn bị từ chối; `numbers_unverified` có test riêng | nửa ngày |
 | R6 | Chạy live `baseline` và `math` (đã có `hypothesis`) và đo | `peak.py` mới chạy thật một hunt `hypothesis`; chưa có số liệu token/bước cho hai loại còn lại | mỗi loại có một report riêng ghi `run_id`, số bước, token, artifact thiếu | 1 ngày (cần credit API) |

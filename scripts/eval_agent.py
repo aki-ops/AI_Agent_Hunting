@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 from hunting.adapters.cdb_adapter import CdbAdapter  # noqa: E402
 from hunting.console import force_utf8_console  # noqa: E402
 from hunting.eval import load_tasks, render_md, run_tasks, summarise  # noqa: E402
-from hunting.harness import Harness  # noqa: E402
+from hunting.harness import Harness, PeakHarness  # noqa: E402
 from hunting.llm import METER, LlmUnavailable, TokenBudgetExceeded, build_llm  # noqa: E402
 from hunting.tools import telemetry_tools  # noqa: E402
 
@@ -40,6 +40,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--cache", action="store_true",
                    help="reuse completions cached by an earlier run; the default is a fresh sample, because a replay "
                         "of an old answer is not evidence about the model as it is configured today")
+    p.add_argument("--peak", action="store_true", help="score the PEAK process instead of one free-form loop")
+    p.add_argument("--hunt-type", default="hypothesis", choices=("hypothesis", "baseline", "math"))
     p.add_argument("--env", default=".env")
     p.add_argument("--model", help="override LLM_MODEL")
     p.add_argument("--out", default="artifacts/eval")
@@ -63,6 +65,12 @@ def main(argv: list[str] | None = None) -> int:
 
     def factory(task):
         METER.begin(args.token_budget or None)  # the budget is per task, not per run
+        if args.peak:
+            return PeakHarness(
+                llm, telemetry_tools(adapter), hunt_type=args.hunt_type, max_steps_per_step=args.max_steps,
+                tool_timeout_s=args.tool_timeout, budget_error=TokenBudgetExceeded,
+                require_grounding=args.require_grounding, deadline_s=args.deadline or None,
+            )
         return Harness(
             llm, telemetry_tools(adapter), max_steps=args.max_steps,
             tool_timeout_s=args.tool_timeout, budget_error=TokenBudgetExceeded,

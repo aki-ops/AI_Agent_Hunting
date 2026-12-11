@@ -15,7 +15,7 @@ cp .env.example .env              # rồi điền LLM_ENDPOINT, LLM_API_KEY, LLM
 Kiểm tra môi trường:
 
 ```bash
-.venv\Scripts\python.exe -m pytest tests -q     # kỳ vọng: 377 passed
+.venv\Scripts\python.exe -m pytest tests -q     # kỳ vọng: 381 passed
 .venv\Scripts\python.exe -m ruff check .
 ```
 
@@ -141,6 +141,7 @@ Kỳ vọng: `20 rules, 0 FAIL`. WARN là ghi chú chất lượng, không phả
 | `--hunt-type` | `hypothesis` | loại săn: `hypothesis`, `baseline`, `math` (M-ATH); mỗi loại có bộ bước riêng |
 | `--stop-after PHASE\|STEP` | (không) | dừng **trước** một pha (`prepare`/`execute`/`act`) hoặc một bước; `--resume` chạy tiếp từ chỗ dừng |
 | `--skip STEP` | (không) | bỏ một bước tuỳ chọn (`refine_hypothesis`, `escalate`, `re_add_to_backlog`, ...); lặp lại được |
+| `--approve FILE` | (không) | JSON quyết định từng bước `{step: {decision, reviewer, note}}`. Bước có cổng mà chưa có quyết định → lượt dừng `paused`; `--resume` áp quyết định mà **không chạy lại bước** |
 | `--max-tools-per-step` | 4 | số lời gọi tool trong một bước; model gửi `{"tools": [...]}` |
 | `--redact` | tắt | che host/user/IP trước khi gửi model: học host/user phân biệt từ DB ngay trước prompt đầu (thêm ~3s trên CDB 4,4M dòng), rồi học thêm từ mọi dòng tool trả về; mọi IPv4/IPv6, email và MAC đều bị mask, kể cả trong cmdline |
 | `--redact-domains` | tắt | như `--redact` và che thêm cột `domain` (học trước prompt đầu); dùng khi chính tên miền là dữ liệu nhạy cảm, vì che tên miền làm mất tín hiệu săn |
@@ -148,7 +149,7 @@ Kỳ vọng: `20 rules, 0 FAIL`. WARN là ghi chú chất lượng, không phả
 | `--trace` | `artifacts/traces/agent.jsonl` | trace từng bước và từng lời gọi tool; mỗi dòng có `run_id` |
 | `--out` | `artifacts/agent/<thời gian>` | nơi ghi `transcript.md` + `result.json` (có `run_id`, `evidence`, `grounding`) |
 
-Ba tool model có thể gọi: `describe_data` (loại sự kiện, số dòng, khoảng thời gian), `query_events` (`where` kiểu SQL + `limit` ≤ 200) và `count_events` (đếm chính xác, tùy chọn `group_by` một cột ít giá trị như `event_id`, `host`, `domain`). Mọi truy vấn chỉ đọc: kết nối `mode=ro`, `PRAGMA query_only`, `set_authorizer` chỉ cho bảng `events`; câu lệnh thứ hai, `UNION`/`INTERSECT`/`EXCEPT` và hàm ngoài danh sách bị chặn; `limit` bị kẹp; `group_by` chỉ nhận cột trong danh sách cho phép.
+Ba tool model có thể gọi: `describe_data` (loại sự kiện, số dòng, khoảng thời gian), `query_events` (`where` kiểu SQL + `limit` ≤ 200) và `count_events` (đếm chính xác, tùy chọn `group_by` một cột ít giá trị như `event_id`, `host`, `domain`). Mọi truy vấn chỉ đọc: kết nối `mode=ro`, `PRAGMA query_only`, `set_authorizer` chỉ cho bảng `events`; câu lệnh thứ hai, `UNION`/`INTERSECT`/`EXCEPT` và hàm ngoài danh sách bị chặn; `limit` bị kẹp; `group_by` chỉ nhận cột trong danh sách cho phép. **Cửa sổ thời gian là bắt buộc**: truyền `earliest`/`latest` (ISO-8601, tham số hoá) hoặc đặt điều kiện `timestamp` trong `where`; thiếu cả hai thì tool trả `ERROR[bad_filter]` thay vì quét cả bảng.
 
 ### 7.1b. Chạy theo quy trình PEAK (`--peak`)
 

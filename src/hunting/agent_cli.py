@@ -18,7 +18,7 @@ from typing import Any
 
 from hunting.adapters.cdb_adapter import CdbAdapter
 from hunting.console import force_utf8_console
-from hunting.harness import Harness, HarnessError, HarnessResult, PeakHarness, PeakResult
+from hunting.harness import Decision, Harness, HarnessError, HarnessResult, PeakHarness, PeakResult
 from hunting.llm import METER, LlmUnavailable, TokenBudgetExceeded, build_llm
 from hunting.redact import RedactingAdapter, Redactor
 from hunting.tools import telemetry_tools
@@ -65,6 +65,9 @@ def _parser() -> argparse.ArgumentParser:
                    help="pause before this phase (prepare/execute/act) or step name; --resume continues")
     p.add_argument("--skip", action="append", default=[], metavar="STEP",
                    help="skip an optional PEAK step (repeatable)")
+    p.add_argument("--approve", metavar="FILE",
+                   help="JSON decisions per step ({step: {decision, reviewer, note}}); a gated step with no "
+                        "decision pauses the hunt until the file says approved/edited/rejected")
     return p
 
 
@@ -265,6 +268,28 @@ def _write_peak(directory: Path, question: str, result: Any, usage: dict[str, An
     return payload
 
 
+def _approvals(path: str | None, fallback_reviewer: str) -> Any:
+    """Build the gate callback from a decisions file; a step with no entry is ``pending`` (the hunt pauses)."""
+    if not path:
+        return None
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError(f"{path}: expected an object keyed by step name")
+
+    def approve(spec: Any, artifact: dict[str, Any]) -> Decision:
+        entry = data.get(spec.step.value) or {}
+        if not isinstance(entry, dict):
+            entry = {}
+        return Decision(
+            decision=str(entry.get("decision") or "pending").lower(),
+            artifact=entry.get("artifact") if isinstance(entry.get("artifact"), dict) else None,
+            note=str(entry.get("note") or ""),
+            reviewer=str(entry.get("reviewer") or fallback_reviewer),
+        )
+
+    return approve
+
+
 def main(argv: list[str] | None = None) -> int:
     force_utf8_console()
     args = _parser().parse_args(argv)
@@ -303,6 +328,11 @@ def main(argv: list[str] | None = None) -> int:
               file=sys.stderr)
 
     review = _review(args)
+    try:
+        approve = _approvals(args.approve, review["reviewer"])
+    except (OSError, ValueError) as exc:
+        print(f"[-] --approve: {exc}", file=sys.stderr)
+        return 2
     tools = telemetry_tools(adapter)
 
     def run_one(directory: Path | None, question: str) -> tuple[Any, dict[str, Any]]:
@@ -341,7 +371,7 @@ def main(argv: list[str] | None = None) -> int:
             stop_before=args.stop_after, tool_timeout_s=args.tool_timeout,
             budget_error=TokenBudgetExceeded, sample_rows=args.sample_rows,
             max_tools_per_step=args.max_tools_per_step, require_grounding=args.require_grounding,
-            deadline_s=args.deadline or None,
+            deadline_s=args.deadline or None, approve=approve,
         )
         result = peak.run(question)
         usage = _usage(args, llm)

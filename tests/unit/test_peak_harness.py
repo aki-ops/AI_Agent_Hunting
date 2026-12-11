@@ -285,6 +285,51 @@ def test_a_step_can_ask_for_more_turns_than_the_run_default():
     assert seen  # the run still completes with a smaller default
 
 
+def test_a_detection_must_have_a_title_and_a_read_only_search():
+    from hunting.harness.peak import _detection
+
+    assert _detection({"title": "t", "search": "index=* | head 5"}) is None
+    assert "title" in _detection({"search": "x"})
+    assert "search" in _detection({"title": "t"})
+    assert "writing command" in _detection({"title": "t", "search": "index=* | delete"})
+
+
+def test_a_bad_detection_item_fails_the_step():
+    table = {**HYPOTHESIS, "create_detections": {"detections": [{"title": "t"}], "summary": "s"}}
+    result = PeakHarness(_scripted(table), TOOLS).run("q")
+    assert "create_detections" in result.errors
+    assert any("search" in problem for problem in result.errors["create_detections"])
+
+
+def test_a_gate_without_a_decision_pauses_and_resume_applies_it(tmp_path: Path):
+    state = tmp_path / "peak.json"
+    decisions: dict[str, dict] = {}
+
+    def approve(spec, artifact):
+        entry = decisions.get(spec.step.value)
+        if not entry:
+            return Decision("pending")
+        return Decision(entry["decision"], reviewer=entry.get("reviewer", ""), note=entry.get("note", ""))
+
+    first = PeakHarness(_scripted(HYPOTHESIS), TOOLS, state_file=state, approve=approve).run("q")
+    assert first.stopped == "paused" and first.complete is False
+    assert first.artifacts["generate_hypothesis"]["_meta"]["review"]["decision"] == "pending"
+    assert "scope_hunt" not in first.artifacts
+
+    decisions["generate_hypothesis"] = {"decision": "approved", "reviewer": "alice"}
+    second = PeakHarness(_scripted(HYPOTHESIS), TOOLS, state_file=state, approve=approve).run("q")
+    assert second.stopped == "paused"  # the next gate is still undecided
+    assert second.artifacts["generate_hypothesis"]["_meta"]["review"]["reviewer"] == "alice"
+    # the next gated step ran and is now waiting for its own decision
+    assert second.artifacts["scope_hunt"]["_meta"]["review"]["decision"] == "pending"
+
+    for spec in plan_for(HuntType.HYPOTHESIS):
+        if spec.gated:
+            decisions[spec.step.value] = {"decision": "approved", "reviewer": "alice"}
+    third = PeakHarness(_scripted(HYPOTHESIS), TOOLS, state_file=state, approve=approve).run("q")
+    assert third.stopped == "complete" and third.complete is True
+
+
 def test_the_run_limits_reach_the_inner_harness(monkeypatch):
     import hunting.harness.peak as pk
 

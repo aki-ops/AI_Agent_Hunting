@@ -140,10 +140,25 @@ def test_the_tools_describe_before_querying(adapter: CdbAdapter):
     assert list(tools) == ["describe_data", "query_events", "count_events"]
     assert "process" in tools["describe_data"].run({})
     assert "2016-08-10T21:36:00Z" in tools["query_events"].description
-    out = tools["query_events"].run({"where": "1=1", "limit": 5})
+    out = tools["query_events"].run({"where": "1=1", "limit": 5,
+                                      "earliest": "2016-08-10T00:00:00Z", "latest": "2016-08-11T00:00:00Z"})
     assert out["rows"] == 2 and "empty means no row matched" in out["note"]
-    counted = tools["count_events"].run({"where": "1=1", "group_by": "event_id"})
+    counted = tools["count_events"].run({"where": "1=1", "group_by": "event_id",
+                                          "earliest": "2016-08-10T00:00:00Z", "latest": "2016-08-11T00:00:00Z"})
     assert counted["groups"] == [{"value": "1", "rows": 2}]
+
+
+def test_a_query_without_a_time_window_is_refused(adapter: CdbAdapter):
+    """A hunt must be bounded in time; the tool says so instead of scanning the whole table."""
+    from hunting.harness import ToolError
+
+    tools = {t.name: t for t in telemetry_tools(adapter)}
+    with pytest.raises(ToolError, match="bounded in time"):
+        tools["query_events"].run({"where": "1=1", "limit": 5})
+    with pytest.raises(ToolError, match="bounded in time"):
+        tools["count_events"].run({"where": "1=1"})
+    # a timestamp filter in where is accepted as the window
+    assert tools["query_events"].run({"where": "timestamp >= '2016-08-10T00:00:00Z'", "limit": 5})["rows"] == 2
 
 
 def test_count_events_counts_exactly_and_groups(adapter: CdbAdapter):
@@ -184,7 +199,8 @@ def test_the_agent_command_runs_the_harness_and_writes_a_transcript(adapter, tmp
 
     replies = [
         '{"thought": "see what is available", "tool": "describe_data", "args": {}}',
-        '{"thought": "look for the encoded command", "tool": "query_events", "args": {"where": "image = \'powershell.exe\'", "limit": 10}}',
+        '{"thought": "look for the encoded command", "tool": "query_events", "args": {"where": "image = \'powershell.exe\'", '
+        '"limit": 10, "earliest": "2016-08-10T00:00:00Z", "latest": "2016-08-11T00:00:00Z"}}',
         '{"thought": "done", "final": "Yes: one encoded PowerShell run from ws01.", '
         '"evidence": [{"obs_id": "s2_c1", "quote": "powershell.exe"}]}',
     ]
@@ -424,7 +440,8 @@ def test_agent_redact_masks_select_rows_before_llm_and_unmasks_answer(adapter, t
             seen_prompts.append(outbound)
             self.calls += 1
             if self.calls == 1:
-                reply = '{"thought": "query", "tool": "query_events", "args": {"where": "1=1", "limit": 5}}'
+                reply = ('{"thought": "query", "tool": "query_events", "args": {"where": "1=1", "limit": 5, '
+                         '"earliest": "2016-08-10T00:00:00Z", "latest": "2016-08-11T00:00:00Z"}}')
             else:
                 # Model only sees masked <HOST_1> / <USER_1>; it cites those tokens back
                 reply = (
