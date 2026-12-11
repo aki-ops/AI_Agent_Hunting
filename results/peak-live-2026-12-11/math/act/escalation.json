@@ -1,0 +1,15 @@
+{
+  "escalate": true,
+  "severity": "high",
+  "reason": "splunk-02 on 2016-08-10 logged 23,646 web requests (~43x the 543 baseline median), with 21,029 requests from 40.80.148.42 and 22,150 to imreallynotbatman.com; sampled URI /acunetix-wvs-test-for-some-inexistent-file is consistent with an Acunetix vulnerability scan. Check by filtering native_type='web_request' AND host='splunk-02' AND date=2016-08-10 and grouping by client IP, domain, and URI.",
+  "_meta": {
+    "phase": "execute",
+    "gated": true,
+    "review": {
+      "required": true,
+      "decision": "",
+      "reviewer": "",
+      "note": ""
+    }
+  }
+}

@@ -427,10 +427,11 @@ class Harness:
         require_grounding: bool = False,
         deadline_s: float | None = None,
         min_quote_chars: int = 8,
+        run_id: str | None = None,
     ) -> None:
         self.llm = llm
         self._llm_accepts_system = _accepts_kwarg(llm, "system")
-        self.run_id = uuid.uuid4().hex[:12]
+        self.run_id = run_id or uuid.uuid4().hex[:12]
         self.deadline_s = deadline_s if deadline_s and deadline_s > 0 else None
         registry = tools if isinstance(tools, ToolRegistry) else ToolRegistry(tools)
         self.tools = self._apply_policy(registry, allow_tools, require_read_only)

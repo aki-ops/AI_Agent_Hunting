@@ -1,0 +1,8 @@
+[
+  "Confirm whether the 40.80.148.42 Acunetix scan against imreallynotbatman.com was authorized, and identify the scan owner and scope.",
+  "Explain the secondary 2016-08-24 splunk-02 spike (1,362 requests) by decomposing client IP, URI, user agent, status, and method, including internal clients and ssw.live.com uploads.",
+  "Establish a pre-August baseline and extend coverage through 2016-08-31; current observations end 2016-08-28T23:54:58Z.",
+  "Determine why only splunk-02 emitted native_type='web_request' in August 2016 and whether other hosts' web logs are missing or misconfigured.",
+  "Assess whether cross-host anomalous web request ranking is supportable with additional data sources.",
+  "Tune the detection threshold and false-positive guidance for authorized vulnerability scans, load tests, and bulk uploads."
+]

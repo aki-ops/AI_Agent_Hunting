@@ -1,0 +1,15 @@
+{
+  "escalate": true,
+  "severity": "medium",
+  "reason": "Suspicious but unconfirmed: verify the only 4 event_id=1 rows in the week, especially WmiPrvSE.exe on we1149srv at 2016-08-10T21:15:49Z–21:25Z (PID 3192, PPID 512, NT AUTHORITY\\NETWORK SERVICE), and cscript.exe from C:\\Windows\\TEMP\\ on we8105desk; pull full command lines, parent/child processes, WMI consumer/remote-caller context, and network connections for those hosts.",
+  "_meta": {
+    "phase": "execute",
+    "gated": true,
+    "review": {
+      "required": true,
+      "decision": "",
+      "reviewer": "",
+      "note": ""
+    }
+  }
+}

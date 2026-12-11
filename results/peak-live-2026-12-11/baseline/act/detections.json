@@ -1,0 +1,30 @@
+[
+  {
+    "title": "Sparse event_id=1 WmiPrvSE.exe execution burst",
+    "search": "index=* sourcetype=* native_type=process_creation event_id=1 Image=\"*WmiPrvSE.exe\" | bin _time span=5m | stats count values(host) as hosts values(user) as users values(ProcessId) as pids values(ParentProcessId) as ppids by _time | where count >= 2 | table _time hosts users pids ppids count",
+    "technique": "T1047 - Windows Management Instrumentation",
+    "description": "Alerts when the rare event_id=1 WmiPrvSE.exe telemetry appears more than once in a 5-minute bucket, targeting the we1149srv burst at 2016-08-10T21:15:49Z-21:25Z.",
+    "false_positives": "Legitimate WMI administration or monitoring can produce event_id=1 WmiPrvSE rows; verify parent PID 512, NETWORK SERVICE context, WMI consumer, and remote caller."
+  },
+  {
+    "title": "Windows Script Host interpreter execution from Windows TEMP",
+    "search": "index=* sourcetype=* native_type=process_creation (Image=\"*cscr*.exe\" OR Image=\"*wscr*.exe\") Image=\"*TEMP*\" | stats count min(_time) as first_seen max(_time) as last_seen values(CommandLine) as command_lines values(ParentImage) as parent_images by host user Image | sort - count",
+    "technique": "T1059 - Command and Scripting Interpreter",
+    "description": "Surfaces cscript/wscript execution from C:\\Windows\\TEMP\\, matching the low-frequency LOLBin outlier on we8105desk.",
+    "false_positives": "Legitimate login scripts, software deployment, or admin automation may run from TEMP; review command line, parent process, and file hash."
+  },
+  {
+    "title": "Rundll32 execution referencing user-writable or temp paths",
+    "search": "index=* sourcetype=* native_type=process_creation Image=\"*rundll32.exe\" (CommandLine=\"*TEMP*\" OR CommandLine=\"*AppData*\" OR CommandLine=\"*ProgramData*\") | stats count min(_time) as first_seen max(_time) as last_seen values(CommandLine) as command_lines values(ParentImage) as parent_images by host user | sort - count",
+    "technique": "T1218.011 - Signed Binary Proxy Execution: Rundll32",
+    "description": "Targets the 376 rundll32.exe rows by narrowing to execution that references temp or user-writable paths.",
+    "false_positives": "Installer and updater workflows commonly use rundll32; validate DLL path, signer, parent process, and host role."
+  },
+  {
+    "title": "Cmd.exe spawned by WmiPrvSE or referencing TEMP/AppData",
+    "search": "index=* sourcetype=* native_type=process_creation Image=\"*cmd.exe\" (ParentImage=\"*WmiPrvSE.exe\" OR CommandLine=\"*TEMP*\" OR CommandLine=\"*AppData*\") | stats count min(_time) as first_seen max(_time) as last_seen values(CommandLine) as command_lines values(ParentImage) as parent_images by host user | sort - count",
+    "technique": "T1059.003 - Windows Command Shell",
+    "description": "Covers the 39 low-frequency cmd.exe rows and looks for WMI-spawned or temp-path command shells.",
+    "false_positives": "Admin scripts and management tooling can spawn cmd.exe via WMI; compare against approved host roles and change windows."
+  }
+]

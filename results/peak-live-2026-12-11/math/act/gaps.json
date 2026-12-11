@@ -1,0 +1,7 @@
+[
+  "Only splunk-02 emits native_type='web_request' in the observed data, so cross-host anomaly ranking is impossible.",
+  "No pre-August web_request baseline exists; the August-only baseline may be contaminated by the anomaly itself.",
+  "August coverage ends at 2016-08-28T23:54:58Z, so Aug 29-31 are missing and edge days may be partial.",
+  "status and action fields are null for the reviewed web_request rows, limiting HTTP response/outcome analysis.",
+  "The Aug 24 explanation is based on top domain/IP counts and a small sample, not a full per-URI decomposition."
+]

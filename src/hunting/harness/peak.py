@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import re
 import time
+import uuid
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
@@ -364,6 +365,7 @@ class PeakResult:
     skipped: list[str] = field(default_factory=list)
     failed: list[str] = field(default_factory=list)
     turns: int = 0
+    run_id: str = ""
     steps: list[Any] = field(default_factory=list)  # inner harness steps, for the evaluator
     grounding: dict[str, Any] = field(default_factory=dict)
 
@@ -397,7 +399,7 @@ class PeakResult:
 
     def to_dict(self) -> dict[str, Any]:
         return {
-            "hunt_type": self.hunt_type, "stopped": self.stopped, "complete": self.complete,
+            "hunt_type": self.hunt_type, "run_id": self.run_id, "stopped": self.stopped, "complete": self.complete,
             "turns": self.turns, "skipped": self.skipped, "failed": self.failed,
             "artifacts": self.artifacts, "reviews": self.reviews, "errors": self.errors,
             "deliverables": self.deliverables(),
@@ -473,6 +475,7 @@ class PeakHarness:
         self.knowledge = knowledge  # KnowledgeStore or None; duck-typed to keep the harness layer independent
         self._steps: list[Any] = []
         self._grounding: dict[str, Any] = {"checked": False, "grounded": True, "citations": 0}
+        self.run_id = uuid.uuid4().hex[:12]
 
     # -- state: a paused hunt continues, it is not restarted ---------------------------------
     def _load(self) -> dict[str, Any]:
@@ -490,7 +493,7 @@ class PeakHarness:
         try:
             self.state_file.parent.mkdir(parents=True, exist_ok=True)
             self.state_file.write_text(json.dumps({
-                "hunt_type": self.hunt_type.value, "cursor": cursor, "stopped": result.stopped,
+                "hunt_type": self.hunt_type.value, "run_id": self.run_id, "cursor": cursor, "stopped": result.stopped,
                 "skipped": result.skipped, "failed": result.failed, "turns": result.turns,
                 "artifacts": result.artifacts, "reviews": result.reviews, "errors": result.errors,
             }, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -566,6 +569,7 @@ class PeakHarness:
                 self.llm, self._tools_for(spec), system=self._system(spec),
                 max_steps=spec.max_steps or self.max_steps_per_step,
                 trace_file=self.trace_file, tool_timeout_s=self.tool_timeout_s,
+                run_id=f"{self.run_id}-{spec.step.value}",
                 require_grounding=(self.require_grounding if self.require_grounding is not None
                                    else bool(spec.tools)),
                 budget_error=self.budget_error, sample_rows=self.sample_rows,
@@ -654,8 +658,9 @@ class PeakHarness:
     def run(self, question: str) -> PeakResult:
         plan = [spec for spec in plan_for(self.hunt_type) if spec.step.value not in self.skipped]
         state = self._load()
+        self.run_id = str(state.get("run_id") or self.run_id)  # a resumed hunt keeps its identity
         result = PeakResult(
-            hunt_type=self.hunt_type.value, stopped="complete",
+            hunt_type=self.hunt_type.value, stopped="complete", run_id=self.run_id,
             artifacts=dict(state.get("artifacts") or {}), reviews=dict(state.get("reviews") or {}),
             errors=dict(state.get("errors") or {}), skipped=list(state.get("skipped") or self.skipped),
             failed=list(state.get("failed") or []), turns=int(state.get("turns") or 0),

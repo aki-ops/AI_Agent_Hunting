@@ -1,0 +1,1001 @@
+{
+  "hunt_type": "baseline",
+  "run_id": "75a92acbbd2b",
+  "stopped": "complete",
+  "complete": true,
+  "turns": 34,
+  "skipped": [],
+  "failed": [],
+  "artifacts": {
+    "select_data_source": {
+      "source": "Splunk process_creation telemetry for 2016-08-10 through 2016-08-17, prioritized on splunk-02 and ws01",
+      "why": "The hunt question explicitly targets process_creation telemetry; this source provides endpoint process execution context needed to baseline the week and identify outliers, and it can be correlated with the prior web attack window on splunk-02 and DNS/exfil concerns on ws01.",
+      "_meta": {
+        "phase": "prepare",
+        "gated": false,
+        "review": {
+          "required": false,
+          "decision": "",
+          "reviewer": "",
+          "note": ""
+        }
+      }
+    },
+    "research_data_source": {
+      "summary": "Local CDB SQLite `events` table provides process_creation telemetry with columns timestamp, native_type, event_id, host, user, pid, ppid, image, cmdline, ip, port, domain, file_path, action, status. Process_creation overall covers 2016-08-01T00:00:00Z through 2016-08-28T23:59:00Z with 3,642,895 rows; the target week 2016-08-10 through 2016-08-17 contains 1,041,861 rows. Event IDs are almost entirely 4688 (1,041,857 rows), with only 4 rows of event_id 1. Top images are Splunk forwarder binaries (splunk-powershell.exe 287,916; splunk-netmon.exe 144,602; splunk-winprintmon.exe 144,346; splunk-MonitorNoHandle.exe 143,848; splunk-admon.exe 143,667; splunk-regmon.exe 143,334), followed by WmiPrvSE.exe 13,192, dllhost.exe 2,902, conhost.exe 2,727, and ngen.exe 2,484. Host distribution is broad and truncated at 50 groups; top hosts include we9748srv (10,936), we1864srv (4,761), and we5364srv (4,632). Known gaps: event_id=1 process_creation is very sparse (4 rows in the week), host grouping was truncated, and DNS telemetry only covers 2016-08-24T10:25:02Z–2016-08-24T16:34:35Z, outside the target week.",
+      "fields": [
+        "timestamp",
+        "native_type",
+        "event_id",
+        "host",
+        "user",
+        "pid",
+        "ppid",
+        "image",
+        "cmdline",
+        "ip",
+        "port",
+        "domain",
+        "file_path",
+        "action",
+        "status"
+      ],
+      "_meta": {
+        "phase": "prepare",
+        "gated": false,
+        "review": {
+          "required": false,
+          "decision": "",
+          "reviewer": "",
+          "note": ""
+        }
+      }
+    },
+    "scope_hunt": {
+      "systems": [
+        "All CDB-reporting Windows hosts with native_type='process_creation'",
+        "we9748srv",
+        "we1864srv",
+        "we5364srv",
+        "we4999srv",
+        "we4781srv",
+        "we4915srv",
+        "we5185srv",
+        "we7128srv",
+        "we7002srv",
+        "we4661srv"
+      ],
+      "data_sources": [
+        "CDB SQLite events table",
+        "native_type='process_creation'",
+        "event_id=4688 (primary)",
+        "event_id=1 (sparse: 4 rows in week)"
+      ],
+      "earliest": "2016-08-10T00:00:00Z",
+      "latest": "2016-08-17T23:59:59Z",
+      "able": "ABLE: yes. 1,041,861 process_creation rows in the window; 4688=1,041,857 and event_id=1=4. Caveats: event_id=1 is too sparse for a reliable baseline, host grouping is truncated, and DNS telemetry does not cover this week (dns starts 2016-08-24T10:25:02Z). Impossible if process_creation had no rows/timestamp overlap or lacked image/cmdline fields.",
+      "_meta": {
+        "phase": "prepare",
+        "gated": true,
+        "review": {
+          "required": true,
+          "decision": "",
+          "reviewer": "",
+          "note": ""
+        }
+      }
+    },
+    "plan": {
+      "queries": [
+        {
+          "name": "daily_host_volume_baseline",
+          "purpose": "Establish expected process_creation volume by day and host; flag host/day spikes or drops.",
+          "sql": "SELECT date(timestamp) AS day, host, count(*) AS n FROM events WHERE native_type='process_creation' AND event_id=4688 AND timestamp >= '2016-08-10T00:00:00Z' AND timestamp < '2016-08-18T00:00:00Z' GROUP BY day, host ORDER BY day, n DESC;"
+        },
+        {
+          "name": "image_frequency_baseline",
+          "purpose": "Build the week image baseline with host spread and first/last seen.",
+          "sql": "SELECT image, count(*) AS n, count(DISTINCT host) AS hosts, min(timestamp) AS first_seen, max(timestamp) AS last_seen FROM events WHERE native_type='process_creation' AND event_id=4688 AND timestamp >= '2016-08-10T00:00:00Z' AND timestamp < '2016-08-18T00:00:00Z' GROUP BY image ORDER BY n DESC;"
+        },
+        {
+          "name": "rare_image_cmdline_candidates",
+          "purpose": "Surface low-frequency image/cmdline/host/user combinations worth triage.",
+          "sql": "SELECT image, cmdline, host, user, count(*) AS n, min(timestamp) AS first_seen, max(timestamp) AS last_seen FROM events WHERE native_type='process_creation' AND event_id=4688 AND timestamp >= '2016-08-10T00:00:00Z' AND timestamp < '2016-08-18T00:00:00Z' GROUP BY image, cmdline, host, user HAVING count(*) <= 5 ORDER BY n ASC, last_seen DESC LIMIT 200;"
+        },
+        {
+          "name": "rare_cmdline_patterns",
+          "purpose": "Find command lines that are globally rare in the week, independent of image.",
+          "sql": "SELECT cmdline, count(*) AS n, count(DISTINCT host) AS hosts, group_concat(DISTINCT host) AS host_list FROM events WHERE native_type='process_creation' AND event_id=4688 AND timestamp >= '2016-08-10T00:00:00Z' AND timestamp < '2016-08-18T00:00:00Z' AND cmdline IS NOT NULL AND cmdline <> '' GROUP BY cmdline HAVING count(*) <= 3 ORDER BY n ASC, length(cmdline) DESC LIMIT 200;"
+        },
+        {
+          "name": "first_seen_this_week",
+          "purpose": "Identify images present in the target week but absent from the prior 7-day comparison window.",
+          "sql": "SELECT image, count(*) AS n, count(DISTINCT host) AS hosts, min(timestamp) AS first_seen FROM events WHERE native_type='process_creation' AND event_id=4688 AND timestamp >= '2016-08-10T00:00:00Z' AND timestamp < '2016-08-18T00:00:00Z' AND image NOT IN (SELECT image FROM events WHERE native_type='process_creation' AND event_id=4688 AND timestamp >= '2016-08-03T00:00:00Z' AND timestamp < '2016-08-10T00:00:00Z') GROUP BY image ORDER BY n DESC;"
+        },
+        {
+          "name": "suspicious_lolbin_and_commandline_patterns",
+          "purpose": "Pull high-signal command-line patterns for manual review.",
+          "sql": "SELECT timestamp, host, user, image, cmdline, pid, ppid FROM events WHERE native_type='process_creation' AND event_id=4688 AND timestamp >= '2016-08-10T00:00:00Z' AND timestamp < '2016-08-18T00:00:00Z' AND (lower(image) IN ('wscript.exe','cscript.exe','mshta.exe','rundll32.exe','regsvr32.exe','certutil.exe','bitsadmin.exe','schtasks.exe','wmic.exe','psexec.exe') OR (lower(cmdline) LIKE '%powershell%' AND (lower(cmdline) LIKE '%-enc%' OR lower(cmdline) LIKE '%encodedcommand%' OR lower(cmdline) LIKE '%downloadstring%' OR lower(cmdline) LIKE '%invoke-expression%' OR lower(cmdline) LIKE '%bypass%')) OR lower(cmdline) LIKE '%temp%' OR lower(cmdline) LIKE '%appdata%' OR lower(cmdline) LIKE '%http://%' OR lower(cmdline) LIKE '%https://%') ORDER BY timestamp;"
+        },
+        {
+          "name": "rare_parent_child_pairs",
+          "purpose": "Find uncommon parent/child process relationships using pid/ppid self-join.",
+          "sql": "SELECT c.host, c.user, c.image AS child_image, c.cmdline AS child_cmd, p.image AS parent_image, p.cmdline AS parent_cmd, count(*) AS n FROM events c LEFT JOIN events p ON c.host=p.host AND c.ppid=p.pid AND p.native_type='process_creation' AND p.timestamp >= '2016-08-10T00:00:00Z' AND p.timestamp < '2016-08-18T00:00:00Z' WHERE c.native_type='process_creation' AND c.event_id=4688 AND c.timestamp >= '2016-08-10T00:00:00Z' AND c.timestamp < '2016-08-18T00:00:00Z' GROUP BY c.host, c.user, c.image, c.cmdline, p.image, p.cmdline ORDER BY n ASC LIMIT 200;"
+        },
+        {
+          "name": "host_specific_image_outliers",
+          "purpose": "Find image/cmdline pairs concentrated on a single host or very few hosts.",
+          "sql": "SELECT image, cmdline, host, user, count(*) AS n FROM events WHERE native_type='process_creation' AND event_id=4688 AND timestamp >= '2016-08-10T00:00:00Z' AND timestamp < '2016-08-18T00:00:00Z' GROUP BY image, cmdline, host, user HAVING count(*) <= 2 ORDER BY n ASC, host;"
+        },
+        {
+          "name": "event_id_mix_check",
+          "purpose": "Confirm the sparse event_id=1 population and keep it out of the 4688 baseline.",
+          "sql": "SELECT event_id, count(*) AS n FROM events WHERE native_type='process_creation' AND timestamp >= '2016-08-10T00:00:00Z' AND timestamp < '2016-08-18T00:00:00Z' GROUP BY event_id ORDER BY n DESC;"
+        },
+        {
+          "name": "hourly_volume_baseline",
+          "purpose": "Check time-of-day execution outliers against the weekly baseline.",
+          "sql": "SELECT strftime('%H', timestamp) AS hour, count(*) AS n FROM events WHERE native_type='process_creation' AND event_id=4688 AND timestamp >= '2016-08-10T00:00:00Z' AND timestamp < '2016-08-18T00:00:00Z' GROUP BY hour ORDER BY hour;"
+        }
+      ],
+      "success_criteria": [
+        "Baseline is usable if the daily/host query returns all seven target days and the total 4688 row count is approximately the known 1,041,857-row week population.",
+        "A candidate outlier is any image/cmdline/host/user combination with <=5 executions in the week, any cmdline with <=3 global executions, any image first seen in the target week and absent from the prior 7 days, or any match to the LOLBin/encoded-PowerShell/temp/AppData/URL pattern query.",
+        "Hypothesis is TRUE for the hunt if at least one candidate remains after excluding known Splunk forwarder noise and has suspicious context such as unusual user, host concentration, encoded/download command line, or rare parent-child pair.",
+        "Hypothesis is FALSE if all rare/first-seen items are explained by known benign software or Splunk forwarder activity and no suspicious command-line or parent-child pattern remains.",
+        "event_id=1 rows are reported separately and are not treated as a reliable baseline because only 4 rows exist in the target week.",
+        "DNS correlation is out of scope for this week because DNS telemetry starts 2016-08-24T10:25:02Z, after the target window."
+      ],
+      "_meta": {
+        "phase": "prepare",
+        "gated": true,
+        "review": {
+          "required": true,
+          "decision": "",
+          "reviewer": "",
+          "note": ""
+        }
+      }
+    },
+    "gather_data": {
+      "summary": "Baseline established for process_creation event_id=4688 over 2016-08-10..2016-08-17: 1,041,857 rows, flat daily volume 129,695–131,311. Splunk forwarder binaries dominate image counts; non-Splunk top images are WmiPrvSE.exe 13,188, dllhost.exe 2,902, conhost.exe 2,727, ngen.exe 2,484. Host volume is concentrated on we9748srv 10,936, we1864srv 4,761, we5364srv 4,632. Outliers worth a hunt: sparse event_id=1 WmiPrvSE burst on we1149srv around 2016-08-10T21:15–21:25 (4 rows total for event_id=1), low-frequency LOLBins rundll32.exe 376 / cmd.exe 39 / cscript.exe 3, and WmiPrvSE concentration on we9748srv 133, we1864srv 61, we5364srv 48.",
+      "row_count": 1041857,
+      "_meta": {
+        "phase": "execute",
+        "gated": false,
+        "review": {
+          "required": false,
+          "decision": "",
+          "reviewer": "",
+          "note": ""
+        }
+      }
+    },
+    "create_data_dictionary": {
+      "table": "events",
+      "source": "CDB SQLite events table",
+      "scope": {
+        "native_type": "process_creation",
+        "event_id_primary": 4688,
+        "event_id_sparse": 1,
+        "time_window": "2016-08-10T00:00:00Z to 2016-08-17T23:59:59Z",
+        "baseline_rows": 1041857
+      },
+      "columns": [
+        {
+          "name": "timestamp",
+          "type": "TEXT (ISO-8601 UTC)",
+          "meaning": "Event time for the process creation record.",
+          "hunting_notes": "Use for daily volume baselines, first/last seen, and burst detection; filter the target week with >= 2016-08-10T00:00:00Z and < 2016-08-18T00:00:00Z."
+        },
+        {
+          "name": "native_type",
+          "type": "TEXT",
+          "meaning": "Telemetry category; for this hunt it should be `process_creation`.",
+          "hunting_notes": "Always filter `native_type='process_creation'` to avoid mixing event classes."
+        },
+        {
+          "name": "event_id",
+          "type": "INTEGER",
+          "meaning": "Windows event ID. `4688` is the primary process-creation event; `1` is a sparse process_creation variant in this dataset.",
+          "hunting_notes": "Baseline is 1,041,857 rows of 4688 and only 4 rows of event_id=1 in the week; treat event_id=1 as too sparse for a reliable baseline and triage individually."
+        },
+        {
+          "name": "host",
+          "type": "TEXT",
+          "meaning": "Endpoint or server that generated the process-creation event.",
+          "hunting_notes": "Use for host/day volume baselines and concentration checks; known high-volume hosts include we9748srv, we1864srv, and we5364srv."
+        },
+        {
+          "name": "user",
+          "type": "TEXT",
+          "meaning": "Account context associated with the process creation.",
+          "hunting_notes": "Compare rare image/cmdline combinations against expected service or user accounts; unusual user-image pairings are hunt candidates."
+        },
+        {
+          "name": "pid",
+          "type": "INTEGER",
+          "meaning": "Process ID of the created process.",
+          "hunting_notes": "Use with ppid and timestamp to reconstruct process lineage and identify short-lived or repeated executions."
+        },
+        {
+          "name": "ppid",
+          "type": "INTEGER",
+          "meaning": "Parent process ID.",
+          "hunting_notes": "Join or correlate to parent process records where available; suspicious parent-child pairs are high-value outliers."
+        },
+        {
+          "name": "image",
+          "type": "TEXT",
+          "meaning": "Executable image path/name of the created process.",
+          "hunting_notes": "Primary frequency-baseline field. Splunk forwarder binaries dominate counts; non-Splunk images such as WmiPrvSE.exe, dllhost.exe, conhost.exe, and ngen.exe are more interesting for outlier review."
+        },
+        {
+          "name": "cmdline",
+          "type": "TEXT",
+          "meaning": "Full command line used to launch the process.",
+          "hunting_notes": "Use to distinguish benign from suspicious use of the same image, especially LOLBins like rundll32.exe, cmd.exe, and cscript.exe."
+        },
+        {
+          "name": "ip",
+          "type": "TEXT",
+          "meaning": "IP address associated with the event, if present.",
+          "hunting_notes": "May provide network context for process activity; check null/empty rates before relying on it."
+        },
+        {
+          "name": "port",
+          "type": "INTEGER",
+          "meaning": "Port associated with the event, if present.",
+          "hunting_notes": "Use with ip/domain for network-related process context; nullable and likely sparse."
+        },
+        {
+          "name": "domain",
+          "type": "TEXT",
+          "meaning": "Domain name associated with the event, if present.",
+          "hunting_notes": "Potentially useful for network-correlated process activity, but DNS telemetry does not cover the target week, so do not assume domain coverage."
+        },
+        {
+          "name": "file_path",
+          "type": "TEXT",
+          "meaning": "File path referenced by the event, if present.",
+          "hunting_notes": "Use to identify executable or payload paths; check null/empty rates before treating absence as meaningful."
+        },
+        {
+          "name": "action",
+          "type": "TEXT",
+          "meaning": "Action or outcome label recorded for the event, if present.",
+          "hunting_notes": "Use to separate allowed/blocked or success/failure context where populated; verify value distribution before filtering."
+        },
+        {
+          "name": "status",
+          "type": "TEXT",
+          "meaning": "Status or result field for the event, if present.",
+          "hunting_notes": "Use with action to qualify process-creation records; sparse or inconsistent values should be documented before use."
+        }
+      ],
+      "caveats": [
+        "event_id=1 process_creation is very sparse: 4 rows in the target week.",
+        "Host grouping in earlier profiling was truncated at 50 groups.",
+        "DNS telemetry starts 2016-08-24T10:25:02Z, outside the target week, so domain-based correlation is limited.",
+        "Splunk forwarder binaries dominate image counts and should be excluded or down-weighted when ranking rare images."
+      ],
+      "_meta": {
+        "phase": "execute",
+        "gated": true,
+        "review": {
+          "required": true,
+          "decision": "",
+          "reviewer": "",
+          "note": ""
+        }
+      }
+    },
+    "review_distributions": {
+      "findings": [
+        {
+          "finding": "Total process_creation volume in the target week is 1,041,861 rows.",
+          "evidence": "s1_c1",
+          "implication": "Baseline volume is large enough for frequency analysis but includes both event_id 4688 and sparse event_id 1."
+        },
+        {
+          "finding": "event_id cardinality is 2: 4688 has 1,041,857 rows and event_id 1 has only 4 rows.",
+          "evidence": "s1_c2",
+          "implication": "event_id=1 is too sparse for a reliable baseline and should be triaged individually."
+        },
+        {
+          "finding": "Host distribution is concentrated and truncated at 50 groups; top hosts are we9748srv 10,936, we1864srv 4,761, and we5364srv 4,632.",
+          "evidence": "s1_c3",
+          "implication": "Host-level baselines must account for a long tail and concentration on a few servers."
+        },
+        {
+          "finding": "Image distribution is dominated by Splunk forwarder binaries: splunk-powershell.exe 287,916, splunk-netmon.exe 144,602, splunk-winprintmon.exe 144,346, splunk-MonitorNoHandle.exe 143,848, splunk-admon.exe 143,667, splunk-regmon.exe 143,334.",
+          "evidence": "s1_c4",
+          "implication": "The process baseline is heavily skewed by monitoring agents; non-Splunk images are the more useful hunt surface."
+        },
+        {
+          "finding": "Non-Splunk top images include WmiPrvSE.exe 13,192, dllhost.exe 2,902, conhost.exe 2,727, and ngen.exe 2,484.",
+          "evidence": "s1_c4",
+          "implication": "WmiPrvSE.exe is the leading non-agent image and warrants host-level review."
+        },
+        {
+          "finding": "User distribution mirrors host machine accounts; top user is we9748srv$ with 10,931 rows.",
+          "evidence": "s2_c1",
+          "implication": "User grouping is dominated by machine accounts, limiting user-based anomaly detection."
+        },
+        {
+          "finding": "action is null for all 1,041,861 rows.",
+          "evidence": "s2_c2",
+          "implication": "action cannot support baseline or outlier logic in this dataset."
+        },
+        {
+          "finding": "status is null for all 1,041,861 rows.",
+          "evidence": "s2_c3",
+          "implication": "status cannot support baseline or outlier logic in this dataset."
+        },
+        {
+          "finding": "port is null for all 1,041,861 rows.",
+          "evidence": "s2_c4",
+          "implication": "port cannot support baseline or outlier logic in this dataset."
+        },
+        {
+          "finding": "The 4 event_id=1 rows are WmiPrvSE.exe on we1149srv at 2016-08-10T21:15:49Z, 21:15:51Z, 21:25:49Z, and 21:25:51Z.",
+          "evidence": "s3_c1",
+          "implication": "This sparse burst is a high-priority hunt lead because it is outside the normal 4688 baseline."
+        },
+        {
+          "finding": "WmiPrvSE.exe is concentrated on we9748srv with 133 rows, followed by we1864srv 61 and we5364srv 48.",
+          "evidence": "s3_c2",
+          "implication": "WmiPrvSE.exe host concentration is a plausible outlier worth investigating."
+        },
+        {
+          "finding": "rundll32.exe is low-frequency and spread across hosts; the top host is we8105desk with 6 rows.",
+          "evidence": "s3_c3",
+          "implication": "rundll32.exe is a low-volume LOLBin candidate for command-line triage."
+        }
+      ],
+      "cardinality": {
+        "event_id": 2,
+        "host": "at least 50, truncated",
+        "image": "at least 50, truncated",
+        "user": "at least 20, truncated",
+        "action": 1,
+        "status": 1,
+        "port": 1
+      },
+      "top_values": {
+        "event_id": [
+          {
+            "value": "4688",
+            "rows": 1041857
+          },
+          {
+            "value": "1",
+            "rows": 4
+          }
+        ],
+        "host": [
+          {
+            "value": "we9748srv",
+            "rows": 10936
+          },
+          {
+            "value": "we1864srv",
+            "rows": 4761
+          },
+          {
+            "value": "we5364srv",
+            "rows": 4632
+          }
+        ],
+        "image": [
+          {
+            "value": "splunk-powershell.exe",
+            "rows": 287916
+          },
+          {
+            "value": "splunk-netmon.exe",
+            "rows": 144602
+          },
+          {
+            "value": "splunk-winprintmon.exe",
+            "rows": 144346
+          },
+          {
+            "value": "splunk-MonitorNoHandle.exe",
+            "rows": 143848
+          },
+          {
+            "value": "splunk-admon.exe",
+            "rows": 143667
+          },
+          {
+            "value": "splunk-regmon.exe",
+            "rows": 143334
+          },
+          {
+            "value": "WmiPrvSE.exe",
+            "rows": 13192
+          },
+          {
+            "value": "dllhost.exe",
+            "rows": 2902
+          },
+          {
+            "value": "conhost.exe",
+            "rows": 2727
+          },
+          {
+            "value": "ngen.exe",
+            "rows": 2484
+          }
+        ],
+        "user": [
+          {
+            "value": "we9748srv$",
+            "rows": 10931
+          },
+          {
+            "value": "we1864srv$",
+            "rows": 4759
+          },
+          {
+            "value": "we5364srv$",
+            "rows": 4631
+          }
+        ]
+      },
+      "time_coverage": "2016-08-10T00:00:00Z to 2016-08-17T23:59:59Z",
+      "implausible_or_limiting": [
+        "action, status, and port are 100% null",
+        "event_id=1 has only 4 rows",
+        "host, image, and user distributions are truncated",
+        "Splunk forwarder binaries account for about 96.7% of rows, so the baseline is agent-heavy"
+      ],
+      "outliers": [
+        "event_id=1 WmiPrvSE.exe burst on we1149srv",
+        "WmiPrvSE.exe concentration on we9748srv",
+        "low-frequency rundll32.exe across hosts"
+      ],
+      "_meta": {
+        "phase": "execute",
+        "gated": false,
+        "review": {
+          "required": false,
+          "decision": "",
+          "reviewer": "",
+          "note": ""
+        }
+      }
+    },
+    "investigate_outliers": {
+      "verdict": "suspicious",
+      "summary": "Baseline process_creation telemetry for 2016-08-10..2016-08-17 is 1,041,857 event_id=4688 rows with flat daily volume (129,695–131,311). The hunt surfaced several outliers worth triage: a sparse event_id=1 WmiPrvSE.exe burst on we1149srv around 2016-08-10T21:15–21:25 (only 4 event_id=1 rows exist in the week), low-frequency LOLBin activity including cscript.exe from C:\\Windows\\TEMP\\ on we8105desk and 39 cmd.exe rows, 376 rundll32.exe rows spread across hosts, and WmiPrvSE.exe concentration on we9748srv/we1864srv/we5364srv. The observations are truncated and do not include full command lines or parent process context, so maliciousness is not confirmed; these are suspicious triage candidates rather than proven compromises.",
+      "outliers": [
+        {
+          "type": "sparse_event_id_wmi_burst",
+          "host": "we1149srv",
+          "image": "WmiPrvSE.exe",
+          "event_id": "1",
+          "window": "2016-08-10T21:15:49Z–2016-08-10T21:25Z",
+          "user": "NT AUTHORITY\\NETWORK SERVICE",
+          "pid": 3192,
+          "ppid": 512,
+          "cmdline": "C:\\Windows\\system32\\wb... (truncated)",
+          "why": "event_id=1 is extremely sparse in the week (4 rows total) and this is a WmiPrvSE burst on one host; full cmdline and parent context are not available in the observations.",
+          "evidence": [
+            "s1_c1",
+            "s2_c1",
+            "s4_c1"
+          ]
+        },
+        {
+          "type": "lolbin_temp_script",
+          "host": "we8105desk",
+          "image": "cscript.exe",
+          "timestamp": "2016-08-10T14:54:29Z",
+          "user": "WE8105DESK$",
+          "pid": 1448,
+          "ppid": 2044,
+          "cmdline": "cscript.exe /nologo C:\\Windows\\TEMP\\... (truncated)",
+          "why": "cscript.exe is rare in the week (3 rows) and executes a script from the Windows TEMP directory under the computer account; worth checking script contents and parent process.",
+          "evidence": [
+            "s1_c4",
+            "s3_c1",
+            "s4_c3"
+          ]
+        },
+        {
+          "type": "lolbin_cmd_chain",
+          "host": "we8105desk",
+          "image": "cmd.exe",
+          "timestamp": "2016-08-10T14:54:25Z",
+          "user": "WE8105DESK$",
+          "pid": 2816,
+          "ppid": 1820,
+          "cmdline": "C:\\Windows\\sys... (truncated)",
+          "why": "cmd.exe is low-frequency in the baseline (39 rows) and occurs on the same host seconds before the cscript.exe TEMP execution; inspect the parent/child chain.",
+          "evidence": [
+            "s2_c4",
+            "s3_c3"
+          ]
+        },
+        {
+          "type": "lolbin_rundll32",
+          "image": "rundll32.exe",
+          "count": 376,
+          "top_hosts": [
+            "we8105desk 6",
+            "we1984srv 3",
+            "we9748srv 3"
+          ],
+          "why": "rundll32.exe is a low-frequency LOLBin relative to Splunk-dominated baseline; host spread is broad and sample command lines are truncated, so rare cmdline/parent combinations need triage.",
+          "evidence": [
+            "s1_c2",
+            "s2_c2",
+            "s2_c3",
+            "s3_c2"
+          ]
+        },
+        {
+          "type": "wmi_host_concentration",
+          "image": "WmiPrvSE.exe",
+          "hosts": [
+            "we9748srv 133",
+            "we1864srv 61",
+            "we5364srv 48",
+            "we6306srv 29",
+            "we4915srv 25",
+            "we2039srv 24"
+          ],
+          "why": "WmiPrvSE.exe is the top non-Splunk image (13,188 rows) and is concentrated on a few servers; compare against host roles and normal WMI management activity.",
+          "evidence": [
+            "s1_c3",
+            "s3_c4"
+          ]
+        },
+        {
+          "type": "web_server_context",
+          "host": "we1149srv",
+          "image": "php-cgi.exe",
+          "user": "joomla",
+          "timestamp": "2016-08-10T14:40:46Z",
+          "why": "we1149srv also shows php-cgi.exe running as joomla shortly before the sparse WmiPrvSE event_id=1 burst; this is context for triaging whether the WMI activity is web-app-driven or host-driven.",
+          "evidence": [
+            "s4_c2"
+          ]
+        }
+      ],
+      "_meta": {
+        "phase": "execute",
+        "gated": true,
+        "review": {
+          "required": true,
+          "decision": "",
+          "reviewer": "",
+          "note": ""
+        }
+      }
+    },
+    "gap_analysis": {
+      "gaps": [
+        "event_id=1 is too sparse for a reliable baseline: only 4 rows in the week, so the WmiPrvSE burst on we1149srv must be triaged individually rather than compared to a stable frequency baseline.",
+        "Surfaced observations are truncated and do not include full command lines or parent process context, so process lineage and intent cannot be confirmed from the current artifacts.",
+        "The dataset is limited to native_type='process_creation'; there is no network, file, registry, authentication, or endpoint-security telemetry to show execution outcome, lateral movement, persistence, or payload behavior.",
+        "Splunk forwarder binaries dominate image counts, which can mask or distort host-level process baselines unless excluded; the baseline is skewed by monitoring agents.",
+        "Host distribution is concentrated and truncated at 50 groups, leaving a long tail of low-volume hosts that may be under-characterized.",
+        "The baseline covers only 2016-08-10 through 2016-08-17, with no prior or later comparison period, so recurring administrative activity cannot be cleanly separated from true anomalies.",
+        "There are no ground-truth labels, threat-intel matches, hashes, signatures, or user/asset criticality context in the artifacts, so the outliers remain statistical triage candidates rather than confirmed incidents.",
+        "The sparse event_id=1 rows and low-frequency LOLBin activity lack enough surrounding context to determine whether they are benign admin/tooling behavior or malicious execution."
+      ],
+      "_meta": {
+        "phase": "execute",
+        "gated": false,
+        "review": {
+          "required": false,
+          "decision": "",
+          "reviewer": "",
+          "note": ""
+        }
+      }
+    },
+    "identify_relationships": {
+      "relations": [
+        {
+          "relation_type": "host_to_account",
+          "host": "we1149srv",
+          "account": "NT AUTHORITY\\NETWORK SERVICE",
+          "process": "WmiPrvSE.exe",
+          "pid": 3192,
+          "ppid": 512,
+          "event_id": 1,
+          "window": "2016-08-10T21:15:49Z–2016-08-10T21:25Z",
+          "why_follow_up": "Sparse event_id=1 WmiPrvSE burst on one host; triage full command line, parent process 512, WMI consumer/remote-caller context, and any network connections."
+        },
+        {
+          "relation_type": "host_to_process",
+          "host": "we8105desk",
+          "process": "cscript.exe",
+          "path": "C:\\Windows\\TEMP\\",
+          "why_follow_up": "Low-frequency LOLBin executing from a temp directory; retrieve script path/hash, parent process, user context, and child processes."
+        },
+        {
+          "relation_type": "host_to_process_concentration",
+          "hosts": [
+            "we9748srv",
+            "we1864srv",
+            "we5364srv"
+          ],
+          "process": "WmiPrvSE.exe",
+          "counts": {
+            "we9748srv": 133,
+            "we1864srv": 61,
+            "we5364srv": 48
+          },
+          "why_follow_up": "WmiPrvSE concentration may reflect legitimate WMI administration or remote execution; compare accounts, parent processes, and WMI activity."
+        },
+        {
+          "relation_type": "process_to_hosts",
+          "process": "rundll32.exe",
+          "row_count": 376,
+          "why_follow_up": "Rundll32 is a common LOLBin; hunt command lines, DLL paths, parent processes, and signer/hash context across hosts."
+        },
+        {
+          "relation_type": "process_to_hosts",
+          "process": "cmd.exe",
+          "row_count": 39,
+          "why_follow_up": "Low-volume cmd.exe activity is a useful triage surface; inspect command lines and parent lineage for scripting or interactive use."
+        },
+        {
+          "relation_type": "baseline_skew",
+          "processes": [
+            "splunk-powershell.exe",
+            "splunk-netmon.exe",
+            "splunk-winprintmon.exe",
+            "splunk-MonitorNoHandle.exe",
+            "splunk-admon.exe",
+            "splunk-regmon.exe"
+          ],
+          "why_follow_up": "Splunk forwarder binaries dominate image counts and can mask host-level process baselines; exclude them when hunting host-to-account and process-to-network relationships."
+        },
+        {
+          "relation_type": "process_to_network_unavailable",
+          "processes": [
+            "WmiPrvSE.exe",
+            "cscript.exe",
+            "rundll32.exe",
+            "cmd.exe"
+          ],
+          "why_follow_up": "No network telemetry exists in the current dataset, so process-to-network relationships cannot be confirmed; a follow-up hunt needs network/proxy/firewall data to link these processes to remote endpoints."
+        }
+      ],
+      "_meta": {
+        "phase": "execute",
+        "gated": false,
+        "review": {
+          "required": false,
+          "decision": "",
+          "reviewer": "",
+          "note": ""
+        }
+      }
+    },
+    "escalate": {
+      "escalate": true,
+      "severity": "medium",
+      "reason": "Suspicious but unconfirmed: verify the only 4 event_id=1 rows in the week, especially WmiPrvSE.exe on we1149srv at 2016-08-10T21:15:49Z–21:25Z (PID 3192, PPID 512, NT AUTHORITY\\NETWORK SERVICE), and cscript.exe from C:\\Windows\\TEMP\\ on we8105desk; pull full command lines, parent/child processes, WMI consumer/remote-caller context, and network connections for those hosts.",
+      "_meta": {
+        "phase": "execute",
+        "gated": true,
+        "review": {
+          "required": true,
+          "decision": "",
+          "reviewer": "",
+          "note": ""
+        }
+      }
+    },
+    "preserve_hunt": {
+      "summary": "Hunt preserved from the CDB SQLite events table for native_type='process_creation' over 2016-08-10T00:00:00Z..2016-08-17T23:59:59Z. What was run: baseline volume/cardinality, host and image distributions, relationship mapping, gap analysis, and outlier triage. Evidence: 1,041,861 total rows (1,041,857 event_id=4688; 4 event_id=1); sparse WmiPrvSE.exe burst on we1149srv at 2016-08-10T21:15:49Z–21:25Z (PID 3192, PPID 512, NT AUTHORITY\\NETWORK SERVICE); cscript.exe from C:\\Windows\\TEMP\\ on we8105desk; 376 rundll32.exe rows; 39 cmd.exe rows; WmiPrvSE.exe concentration on we9748srv (133), we1864srv (61), and we5364srv (48). Verdict: suspicious but unconfirmed, medium severity. Where stored: source evidence remains in the CDB SQLite events table, and the hunt record is preserved in the PEAK artifacts create_data_dictionary, review_distributions, identify_relationships, gap_analysis, investigate_outliers, and escalate.",
+      "_meta": {
+        "phase": "act",
+        "gated": false,
+        "review": {
+          "required": false,
+          "decision": "",
+          "reviewer": "",
+          "note": ""
+        }
+      }
+    },
+    "document_findings": {
+      "markdown": "# Hunt Document: Baseline process_creation telemetry, week of 2016-08-10\n\n## Question\nWhat does baseline process_creation telemetry for 2016-08-10 through 2016-08-17 look like, and which outliers are worth a hunt?\n\n## Hypothesis / data source\nHypothesis: if process creation is broadly baseline, then low-frequency LOLBin execution, sparse event_id=1 WMI activity, and host-specific WmiPrvSE concentration are candidate outliers worth triage. Data source: CDB SQLite events table, native_type='process_creation', window 2016-08-10T00:00:00Z..2016-08-17T23:59:59Z. Scope includes event_id 4688 and the sparse event_id 1 rows.\n\n## What was run\n- Baseline volume and event_id cardinality.\n- Host and image distributions.\n- Relationship mapping across host, account, and process.\n- Gap analysis.\n- Outlier triage and escalation decision.\n- Preserved artifacts: preserve_hunt, review_distributions, identify_relationships, gap_analysis, investigate_outliers, escalate.\n\n## What was seen\n- Total volume: 1,041,861 rows; 1,041,857 event_id=4688 and 4 event_id=1.\n- Daily volume is flat at 129,695–131,311 rows.\n- Sparse event_id=1 WmiPrvSE.exe burst on we1149srv at 2016-08-10T21:15:49Z–21:25Z, PID 3192, PPID 512, user NT AUTHORITY\\NETWORK SERVICE.\n- cscript.exe executed from C:\\Windows\\TEMP\\ on we8105desk.\n- 376 rundll32.exe rows and 39 cmd.exe rows.\n- WmiPrvSE.exe concentration: we9748srv 133, we1864srv 61, we5364srv 48.\n- Top hosts: we9748srv 10,936; we1864srv 4,761; we5364srv 4,632.\n- Image distribution is dominated by Splunk forwarder binaries: splunk-powershell.exe 287,916; splunk-netmon.exe 144,602; splunk-winprintmon.exe 144,346; splunk-MonitorNoHandle.exe 143,848; splunk-admon.exe 143,667.\n\n## Verdict\nSuspicious but unconfirmed. Medium severity. Escalate for targeted follow-up. The highest-priority item is the WmiPrvSE.exe event_id=1 burst on we1149srv because only 4 event_id=1 rows exist in the entire week. The cscript.exe execution from C:\\Windows\\TEMP\\ on we8105desk is the second priority. WmiPrvSE.exe concentrations on we9748srv, we1864srv, and we5364srv may reflect legitimate WMI administration or remote execution and need account, parent-process, and WMI context. Rundll32.exe and cmd.exe counts are low-frequency but not inherently malicious without command-line and lineage context.\n\n## Limits of the evidence\n- Observations are truncated and do not include full command lines or complete parent/child process context.\n- The dataset is limited to native_type='process_creation'; there is no network, file, registry, authentication, or endpoint-security telemetry.\n- The baseline covers only one week, with no prior or later comparison period.\n- Splunk forwarder binaries dominate image counts and can distort host-level process baselines unless excluded.\n- Host distribution is truncated at 50 groups, leaving a long tail of low-volume hosts under-characterized.\n- There are no hashes, signatures, threat-intel matches, or ground-truth labels in the current evidence.\n- event_id=1 is too sparse for a reliable frequency baseline; it must be triaged individually.\n\n## Next steps\n1. Pull full command lines, parent/child processes, user context, WMI consumer/remote-caller context, and network connections for we1149srv WmiPrvSE.exe PID 3192 / PPID 512.\n2. Retrieve script path, hash, parent process, user context, and child processes for cscript.exe on we8105desk.\n3. Compare WmiPrvSE.exe concentrations on we9748srv, we1864srv, and we5364srv by account, parent process, and WMI activity.\n4. Exclude Splunk forwarder binaries from image baselines and re-run distributions.\n5. Extend the comparison window before and after 2016-08-10..2016-08-17 to separate recurring administrative activity from true anomalies.\n\n## Reviewer checklist\n- Re-run the filter native_type='process_creation' over 2016-08-10T00:00:00Z..2016-08-17T23:59:59Z and confirm 1,041,861 total rows.\n- Confirm the event_id split: 1,041,857 event_id=4688 and 4 event_id=1.\n- Confirm the WmiPrvSE.exe burst host, time window, PID 3192, PPID 512, and NT AUTHORITY\\NETWORK SERVICE account.\n- Confirm cscript.exe path C:\\Windows\\TEMP\\ and host we8105desk.\n- Confirm 376 rundll32.exe rows, 39 cmd.exe rows, and WmiPrvSE.exe counts 133 / 61 / 48 on we9748srv / we1864srv / we5364srv.\n- Check whether the source table contains full command lines and network telemetry not present in the truncated observations.",
+      "_meta": {
+        "phase": "act",
+        "gated": true,
+        "review": {
+          "required": true,
+          "decision": "",
+          "reviewer": "",
+          "note": ""
+        }
+      }
+    },
+    "create_detections": {
+      "detections": [
+        {
+          "title": "Sparse event_id=1 WmiPrvSE.exe execution burst",
+          "search": "index=* sourcetype=* native_type=process_creation event_id=1 Image=\"*WmiPrvSE.exe\" | bin _time span=5m | stats count values(host) as hosts values(user) as users values(ProcessId) as pids values(ParentProcessId) as ppids by _time | where count >= 2 | table _time hosts users pids ppids count",
+          "technique": "T1047 - Windows Management Instrumentation",
+          "description": "Alerts when the rare event_id=1 WmiPrvSE.exe telemetry appears more than once in a 5-minute bucket, targeting the we1149srv burst at 2016-08-10T21:15:49Z-21:25Z.",
+          "false_positives": "Legitimate WMI administration or monitoring can produce event_id=1 WmiPrvSE rows; verify parent PID 512, NETWORK SERVICE context, WMI consumer, and remote caller."
+        },
+        {
+          "title": "Windows Script Host interpreter execution from Windows TEMP",
+          "search": "index=* sourcetype=* native_type=process_creation (Image=\"*cscr*.exe\" OR Image=\"*wscr*.exe\") Image=\"*TEMP*\" | stats count min(_time) as first_seen max(_time) as last_seen values(CommandLine) as command_lines values(ParentImage) as parent_images by host user Image | sort - count",
+          "technique": "T1059 - Command and Scripting Interpreter",
+          "description": "Surfaces cscript/wscript execution from C:\\Windows\\TEMP\\, matching the low-frequency LOLBin outlier on we8105desk.",
+          "false_positives": "Legitimate login scripts, software deployment, or admin automation may run from TEMP; review command line, parent process, and file hash."
+        },
+        {
+          "title": "Rundll32 execution referencing user-writable or temp paths",
+          "search": "index=* sourcetype=* native_type=process_creation Image=\"*rundll32.exe\" (CommandLine=\"*TEMP*\" OR CommandLine=\"*AppData*\" OR CommandLine=\"*ProgramData*\") | stats count min(_time) as first_seen max(_time) as last_seen values(CommandLine) as command_lines values(ParentImage) as parent_images by host user | sort - count",
+          "technique": "T1218.011 - Signed Binary Proxy Execution: Rundll32",
+          "description": "Targets the 376 rundll32.exe rows by narrowing to execution that references temp or user-writable paths.",
+          "false_positives": "Installer and updater workflows commonly use rundll32; validate DLL path, signer, parent process, and host role."
+        },
+        {
+          "title": "Cmd.exe spawned by WmiPrvSE or referencing TEMP/AppData",
+          "search": "index=* sourcetype=* native_type=process_creation Image=\"*cmd.exe\" (ParentImage=\"*WmiPrvSE.exe\" OR CommandLine=\"*TEMP*\" OR CommandLine=\"*AppData*\") | stats count min(_time) as first_seen max(_time) as last_seen values(CommandLine) as command_lines values(ParentImage) as parent_images by host user | sort - count",
+          "technique": "T1059.003 - Windows Command Shell",
+          "description": "Covers the 39 low-frequency cmd.exe rows and looks for WMI-spawned or temp-path command shells.",
+          "false_positives": "Admin scripts and management tooling can spawn cmd.exe via WMI; compare against approved host roles and change windows."
+        }
+      ],
+      "summary": "Created four read-only detection-as-code candidates from the validated process_creation outliers: sparse event_id=1 WmiPrvSE.exe burst, cscript/wscript from Windows TEMP, rundll32 from TEMP/AppData/ProgramData, and cmd.exe spawned by WmiPrvSE or referencing temp paths. These target the suspicious-but-unconfirmed behaviours from investigate_outliers and escalate; no DNS exfil or web-attack detections were duplicated. A reviewer should check the searches are read-only, tune false positives, and confirm field names against the CDB events table before promotion.",
+      "_meta": {
+        "phase": "act",
+        "gated": true,
+        "review": {
+          "required": true,
+          "decision": "",
+          "reviewer": "",
+          "note": ""
+        }
+      }
+    },
+    "re_add_to_backlog": {
+      "topics": [
+        "WmiPrvSE.exe event_id=1 burst on we1149srv: retrieve full command lines, PPID 512 lineage, WMI consumer/remote-caller context, and network connections.",
+        "cscript.exe execution from C:\\Windows\\TEMP\\ on we8105desk: identify script path/hash, parent process, user context, and child processes.",
+        "WmiPrvSE.exe concentration on we9748srv, we1864srv, and we5364srv: compare accounts, parent processes, and remote-caller patterns to distinguish administration from abuse.",
+        "rundll32.exe prevalence: analyze 376 rows for command-line and parent-process distribution to separate normal LOLBin use from suspicious execution.",
+        "Splunk forwarder skew: rebuild image and host baselines excluding monitoring agents so rare process activity is not masked.",
+        "Low-volume host tail: characterize hosts beyond the top 50 groups to find under-baselined systems with unusual process creation.",
+        "Cross-telemetry validation for escalated hosts: pull network, file, registry, authentication, and endpoint-security data to confirm execution outcome and lateral movement.",
+        "Event_id=1 sparsity: establish a longer-window WmiPrvSE baseline because four rows in one week are insufficient for frequency-based detection."
+      ],
+      "_meta": {
+        "phase": "act",
+        "gated": false,
+        "review": {
+          "required": false,
+          "decision": "",
+          "reviewer": "",
+          "note": ""
+        }
+      }
+    },
+    "communicate_findings": {
+      "audience": "SOC Tier 2 analyst and Detection Engineering lead",
+      "message": "PEAK hunt update — process_creation baseline, week of 2016-08-10\n\nScope: CDB SQLite events, native_type='process_creation', 2016-08-10T00:00:00Z–2016-08-17T23:59:59Z.\n\nWhat stood out:\n- 1,041,861 rows total; 1,041,857 event_id=4688 and only 4 event_id=1.\n- Sparse event_id=1 WmiPrvSE.exe burst on we1149srv, 2016-08-10T21:15:49Z–21:25Z, PID 3192, PPID 512, NT AUTHORITY\\NETWORK SERVICE.\n- cscript.exe executed from C:\\Windows\\TEMP\\ on we8105desk.\n- WmiPrvSE.exe concentration on we9748srv (133), we1864srv (61), and we5364srv (48).\n- rundll32.exe appears 376 times; cmd.exe 39 times.\n\nAssessment: suspicious but unconfirmed, medium severity. Please triage the sparse WmiPrvSE burst and the TEMP-directory cscript execution first; pull full command lines, parent/child lineage, WMI consumer/remote-caller context, and network connections for those hosts. Compare accounts and parent processes on the three WmiPrvSE-concentrated hosts to separate administration from abuse. Detections were drafted for sparse WmiPrvSE bursts and script-host execution from Windows TEMP.",
+      "_meta": {
+        "phase": "act",
+        "gated": false,
+        "review": {
+          "required": false,
+          "decision": "",
+          "reviewer": "",
+          "note": ""
+        }
+      }
+    }
+  },
+  "reviews": {
+    "select_data_source": {
+      "required": false,
+      "decision": "",
+      "reviewer": "",
+      "note": ""
+    },
+    "research_data_source": {
+      "required": false,
+      "decision": "",
+      "reviewer": "",
+      "note": ""
+    },
+    "scope_hunt": {
+      "required": true,
+      "decision": "",
+      "reviewer": "",
+      "note": ""
+    },
+    "plan": {
+      "required": true,
+      "decision": "",
+      "reviewer": "",
+      "note": ""
+    },
+    "gather_data": {
+      "required": false,
+      "decision": "",
+      "reviewer": "",
+      "note": ""
+    },
+    "create_data_dictionary": {
+      "required": true,
+      "decision": "",
+      "reviewer": "",
+      "note": ""
+    },
+    "review_distributions": {
+      "required": false,
+      "decision": "",
+      "reviewer": "",
+      "note": ""
+    },
+    "investigate_outliers": {
+      "required": true,
+      "decision": "",
+      "reviewer": "",
+      "note": ""
+    },
+    "gap_analysis": {
+      "required": false,
+      "decision": "",
+      "reviewer": "",
+      "note": ""
+    },
+    "identify_relationships": {
+      "required": false,
+      "decision": "",
+      "reviewer": "",
+      "note": ""
+    },
+    "escalate": {
+      "required": true,
+      "decision": "",
+      "reviewer": "",
+      "note": ""
+    },
+    "preserve_hunt": {
+      "required": false,
+      "decision": "",
+      "reviewer": "",
+      "note": ""
+    },
+    "document_findings": {
+      "required": true,
+      "decision": "",
+      "reviewer": "",
+      "note": ""
+    },
+    "create_detections": {
+      "required": true,
+      "decision": "",
+      "reviewer": "",
+      "note": ""
+    },
+    "re_add_to_backlog": {
+      "required": false,
+      "decision": "",
+      "reviewer": "",
+      "note": ""
+    },
+    "communicate_findings": {
+      "required": false,
+      "decision": "",
+      "reviewer": "",
+      "note": ""
+    }
+  },
+  "errors": {},
+  "deliverables": {
+    "hunt_document": "# Hunt Document: Baseline process_creation telemetry, week of 2016-08-10\n\n## Question\nWhat does baseline process_creation telemetry for 2016-08-10 through 2016-08-17 look like, and which outliers are worth a hunt?\n\n## Hypothesis / data source\nHypothesis: if process creation is broadly baseline, then low-frequency LOLBin execution, sparse event_id=1 WMI activity, and host-specific WmiPrvSE concentration are candidate outliers worth triage. Data source: CDB SQLite events table, native_type='process_creation', window 2016-08-10T00:00:00Z..2016-08-17T23:59:59Z. Scope includes event_id 4688 and the sparse event_id 1 rows.\n\n## What was run\n- Baseline volume and event_id cardinality.\n- Host and image distributions.\n- Relationship mapping across host, account, and process.\n- Gap analysis.\n- Outlier triage and escalation decision.\n- Preserved artifacts: preserve_hunt, review_distributions, identify_relationships, gap_analysis, investigate_outliers, escalate.\n\n## What was seen\n- Total volume: 1,041,861 rows; 1,041,857 event_id=4688 and 4 event_id=1.\n- Daily volume is flat at 129,695–131,311 rows.\n- Sparse event_id=1 WmiPrvSE.exe burst on we1149srv at 2016-08-10T21:15:49Z–21:25Z, PID 3192, PPID 512, user NT AUTHORITY\\NETWORK SERVICE.\n- cscript.exe executed from C:\\Windows\\TEMP\\ on we8105desk.\n- 376 rundll32.exe rows and 39 cmd.exe rows.\n- WmiPrvSE.exe concentration: we9748srv 133, we1864srv 61, we5364srv 48.\n- Top hosts: we9748srv 10,936; we1864srv 4,761; we5364srv 4,632.\n- Image distribution is dominated by Splunk forwarder binaries: splunk-powershell.exe 287,916; splunk-netmon.exe 144,602; splunk-winprintmon.exe 144,346; splunk-MonitorNoHandle.exe 143,848; splunk-admon.exe 143,667.\n\n## Verdict\nSuspicious but unconfirmed. Medium severity. Escalate for targeted follow-up. The highest-priority item is the WmiPrvSE.exe event_id=1 burst on we1149srv because only 4 event_id=1 rows exist in the entire week. The cscript.exe execution from C:\\Windows\\TEMP\\ on we8105desk is the second priority. WmiPrvSE.exe concentrations on we9748srv, we1864srv, and we5364srv may reflect legitimate WMI administration or remote execution and need account, parent-process, and WMI context. Rundll32.exe and cmd.exe counts are low-frequency but not inherently malicious without command-line and lineage context.\n\n## Limits of the evidence\n- Observations are truncated and do not include full command lines or complete parent/child process context.\n- The dataset is limited to native_type='process_creation'; there is no network, file, registry, authentication, or endpoint-security telemetry.\n- The baseline covers only one week, with no prior or later comparison period.\n- Splunk forwarder binaries dominate image counts and can distort host-level process baselines unless excluded.\n- Host distribution is truncated at 50 groups, leaving a long tail of low-volume hosts under-characterized.\n- There are no hashes, signatures, threat-intel matches, or ground-truth labels in the current evidence.\n- event_id=1 is too sparse for a reliable frequency baseline; it must be triaged individually.\n\n## Next steps\n1. Pull full command lines, parent/child processes, user context, WMI consumer/remote-caller context, and network connections for we1149srv WmiPrvSE.exe PID 3192 / PPID 512.\n2. Retrieve script path, hash, parent process, user context, and child processes for cscript.exe on we8105desk.\n3. Compare WmiPrvSE.exe concentrations on we9748srv, we1864srv, and we5364srv by account, parent process, and WMI activity.\n4. Exclude Splunk forwarder binaries from image baselines and re-run distributions.\n5. Extend the comparison window before and after 2016-08-10..2016-08-17 to separate recurring administrative activity from true anomalies.\n\n## Reviewer checklist\n- Re-run the filter native_type='process_creation' over 2016-08-10T00:00:00Z..2016-08-17T23:59:59Z and confirm 1,041,861 total rows.\n- Confirm the event_id split: 1,041,857 event_id=4688 and 4 event_id=1.\n- Confirm the WmiPrvSE.exe burst host, time window, PID 3192, PPID 512, and NT AUTHORITY\\NETWORK SERVICE account.\n- Confirm cscript.exe path C:\\Windows\\TEMP\\ and host we8105desk.\n- Confirm 376 rundll32.exe rows, 39 cmd.exe rows, and WmiPrvSE.exe counts 133 / 61 / 48 on we9748srv / we1864srv / we5364srv.\n- Check whether the source table contains full command lines and network telemetry not present in the truncated observations.",
+    "detections": [
+      {
+        "title": "Sparse event_id=1 WmiPrvSE.exe execution burst",
+        "search": "index=* sourcetype=* native_type=process_creation event_id=1 Image=\"*WmiPrvSE.exe\" | bin _time span=5m | stats count values(host) as hosts values(user) as users values(ProcessId) as pids values(ParentProcessId) as ppids by _time | where count >= 2 | table _time hosts users pids ppids count",
+        "technique": "T1047 - Windows Management Instrumentation",
+        "description": "Alerts when the rare event_id=1 WmiPrvSE.exe telemetry appears more than once in a 5-minute bucket, targeting the we1149srv burst at 2016-08-10T21:15:49Z-21:25Z.",
+        "false_positives": "Legitimate WMI administration or monitoring can produce event_id=1 WmiPrvSE rows; verify parent PID 512, NETWORK SERVICE context, WMI consumer, and remote caller."
+      },
+      {
+        "title": "Windows Script Host interpreter execution from Windows TEMP",
+        "search": "index=* sourcetype=* native_type=process_creation (Image=\"*cscr*.exe\" OR Image=\"*wscr*.exe\") Image=\"*TEMP*\" | stats count min(_time) as first_seen max(_time) as last_seen values(CommandLine) as command_lines values(ParentImage) as parent_images by host user Image | sort - count",
+        "technique": "T1059 - Command and Scripting Interpreter",
+        "description": "Surfaces cscript/wscript execution from C:\\Windows\\TEMP\\, matching the low-frequency LOLBin outlier on we8105desk.",
+        "false_positives": "Legitimate login scripts, software deployment, or admin automation may run from TEMP; review command line, parent process, and file hash."
+      },
+      {
+        "title": "Rundll32 execution referencing user-writable or temp paths",
+        "search": "index=* sourcetype=* native_type=process_creation Image=\"*rundll32.exe\" (CommandLine=\"*TEMP*\" OR CommandLine=\"*AppData*\" OR CommandLine=\"*ProgramData*\") | stats count min(_time) as first_seen max(_time) as last_seen values(CommandLine) as command_lines values(ParentImage) as parent_images by host user | sort - count",
+        "technique": "T1218.011 - Signed Binary Proxy Execution: Rundll32",
+        "description": "Targets the 376 rundll32.exe rows by narrowing to execution that references temp or user-writable paths.",
+        "false_positives": "Installer and updater workflows commonly use rundll32; validate DLL path, signer, parent process, and host role."
+      },
+      {
+        "title": "Cmd.exe spawned by WmiPrvSE or referencing TEMP/AppData",
+        "search": "index=* sourcetype=* native_type=process_creation Image=\"*cmd.exe\" (ParentImage=\"*WmiPrvSE.exe\" OR CommandLine=\"*TEMP*\" OR CommandLine=\"*AppData*\") | stats count min(_time) as first_seen max(_time) as last_seen values(CommandLine) as command_lines values(ParentImage) as parent_images by host user | sort - count",
+        "technique": "T1059.003 - Windows Command Shell",
+        "description": "Covers the 39 low-frequency cmd.exe rows and looks for WMI-spawned or temp-path command shells.",
+        "false_positives": "Admin scripts and management tooling can spawn cmd.exe via WMI; compare against approved host roles and change windows."
+      }
+    ],
+    "backlog": [
+      "WmiPrvSE.exe event_id=1 burst on we1149srv: retrieve full command lines, PPID 512 lineage, WMI consumer/remote-caller context, and network connections.",
+      "cscript.exe execution from C:\\Windows\\TEMP\\ on we8105desk: identify script path/hash, parent process, user context, and child processes.",
+      "WmiPrvSE.exe concentration on we9748srv, we1864srv, and we5364srv: compare accounts, parent processes, and remote-caller patterns to distinguish administration from abuse.",
+      "rundll32.exe prevalence: analyze 376 rows for command-line and parent-process distribution to separate normal LOLBin use from suspicious execution.",
+      "Splunk forwarder skew: rebuild image and host baselines excluding monitoring agents so rare process activity is not masked.",
+      "Low-volume host tail: characterize hosts beyond the top 50 groups to find under-baselined systems with unusual process creation.",
+      "Cross-telemetry validation for escalated hosts: pull network, file, registry, authentication, and endpoint-security data to confirm execution outcome and lateral movement.",
+      "Event_id=1 sparsity: establish a longer-window WmiPrvSE baseline because four rows in one week are insufficient for frequency-based detection."
+    ],
+    "gaps": [
+      "event_id=1 is too sparse for a reliable baseline: only 4 rows in the week, so the WmiPrvSE burst on we1149srv must be triaged individually rather than compared to a stable frequency baseline.",
+      "Surfaced observations are truncated and do not include full command lines or parent process context, so process lineage and intent cannot be confirmed from the current artifacts.",
+      "The dataset is limited to native_type='process_creation'; there is no network, file, registry, authentication, or endpoint-security telemetry to show execution outcome, lateral movement, persistence, or payload behavior.",
+      "Splunk forwarder binaries dominate image counts, which can mask or distort host-level process baselines unless excluded; the baseline is skewed by monitoring agents.",
+      "Host distribution is concentrated and truncated at 50 groups, leaving a long tail of low-volume hosts that may be under-characterized.",
+      "The baseline covers only 2016-08-10 through 2016-08-17, with no prior or later comparison period, so recurring administrative activity cannot be cleanly separated from true anomalies.",
+      "There are no ground-truth labels, threat-intel matches, hashes, signatures, or user/asset criticality context in the artifacts, so the outliers remain statistical triage candidates rather than confirmed incidents.",
+      "The sparse event_id=1 rows and low-frequency LOLBin activity lack enough surrounding context to determine whether they are benign admin/tooling behavior or malicious execution."
+    ],
+    "escalation": {
+      "escalate": true,
+      "severity": "medium",
+      "reason": "Suspicious but unconfirmed: verify the only 4 event_id=1 rows in the week, especially WmiPrvSE.exe on we1149srv at 2016-08-10T21:15:49Z–21:25Z (PID 3192, PPID 512, NT AUTHORITY\\NETWORK SERVICE), and cscript.exe from C:\\Windows\\TEMP\\ on we8105desk; pull full command lines, parent/child processes, WMI consumer/remote-caller context, and network connections for those hosts.",
+      "_meta": {
+        "phase": "execute",
+        "gated": true,
+        "review": {
+          "required": true,
+          "decision": "",
+          "reviewer": "",
+          "note": ""
+        }
+      }
+    }
+  },
+  "llm": {
+    "model": "DeepSeek-V4.1-Flash-cyberops-2",
+    "calls": 35,
+    "tokens": 195770,
+    "prompt_tokens": 127642,
+    "completion_tokens": 68128,
+    "cache_hits": 0,
+    "budget": null,
+    "meter": {
+      "calls": 35,
+      "unmetered_calls": 0,
+      "prompt_tokens": 127642,
+      "completion_tokens": 68128,
+      "total_tokens": 195770,
+      "budget": null,
+      "by_model": {
+        "DeepSeek-V4.1-Flash-cyberops": {
+          "calls": 35,
+          "prompt_tokens": 127642,
+          "completion_tokens": 68128
+        }
+      }
+    }
+  },
+  "human_review": {
+    "advisory": true,
+    "reviewer": "",
+    "decision": "",
+    "note": "",
+    "at": ""
+  }
+}

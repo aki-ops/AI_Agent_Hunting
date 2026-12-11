@@ -348,6 +348,14 @@ def test_the_run_limits_reach_the_inner_harness(monkeypatch):
     assert captured["require_grounding"] is False and captured["deadline_s"] == 30
 
 
+def test_a_resumed_hunt_keeps_its_run_id(tmp_path: Path):
+    state = tmp_path / "peak.json"
+    first = PeakHarness(_scripted(HYPOTHESIS), TOOLS, state_file=state, stop_before=("act",)).run("q")
+    second = PeakHarness(_scripted(HYPOTHESIS), TOOLS, state_file=state).run("q")
+    assert first.run_id and second.run_id == first.run_id
+    assert second.to_dict()["run_id"] == first.run_id
+
+
 def test_resume_repairs_a_step_that_failed_last_time(tmp_path: Path):
     state = tmp_path / "peak.json"
     broken = {**HYPOTHESIS, "plan": {"queries": []}}

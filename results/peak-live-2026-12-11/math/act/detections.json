@@ -1,0 +1,20 @@
+[
+  {
+    "title": "Anomalous daily web request volume per host vs same-weekday baseline",
+    "search": "index=* native_type=\"web_request\" earliest=-35d@d latest=@d\n| eval day=strftime(_time,\"%Y-%m-%d\"), dow=strftime(_time,\"%a\")\n| stats count AS daily_count BY host day dow\n| eventstats median(daily_count) AS dow_median BY host dow\n| eval ratio=if(dow_median>0, daily_count/dow_median, null())\n| where daily_count >= 1000 AND ratio >= 5\n| table day host dow daily_count dow_median ratio",
+    "technique": "T1595 - Active Scanning",
+    "read_only": true,
+    "description": "Flags a host-day with at least 1,000 web_request events and at least 5x the same-weekday median for that host over the trailing 35 days. The search is read-only and does not modify lookups or data.",
+    "false_positives": "Authorized vulnerability scans, load tests, bulk uploads, or expected campaign traffic.",
+    "validation": "Expected to flag splunk-02 on 2016-08-10: daily_count 23,646 vs baseline median 543 (~43x). The 2016-08-24 count of 1,362 is ~2.5x and should not flag at the 5x threshold."
+  },
+  {
+    "title": "Acunetix WVS scanner signature in web requests",
+    "search": "index=* native_type=\"web_request\" (\"acunetix-wvs-test-for-some-inexistent-file\" OR \"Acunetix\" OR \"acunetix\")\n| stats count AS requests, min(_time) AS first_seen, max(_time) AS last_seen, values(host) AS hosts, values(src_ip) AS client_ips, values(domain) AS domains\n| where requests >= 10",
+    "technique": "T1595.002 - Active Scanning: Vulnerability Scanning",
+    "read_only": true,
+    "description": "Detects repeated Acunetix web vulnerability scanner probes by known URI or user-agent strings. The search is read-only and returns host, client IP, and domain context when those fields are present.",
+    "false_positives": "Authorized Acunetix scans by security teams.",
+    "validation": "On 2016-08-10, the sampled URI /acunetix-wvs-test-for-some-inexistent-file was observed; 21,029 requests came from 40.80.148.42 and 22,150 targeted imreallynotbatman.com."
+  }
+]

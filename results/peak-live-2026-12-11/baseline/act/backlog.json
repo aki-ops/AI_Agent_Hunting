@@ -1,0 +1,10 @@
+[
+  "WmiPrvSE.exe event_id=1 burst on we1149srv: retrieve full command lines, PPID 512 lineage, WMI consumer/remote-caller context, and network connections.",
+  "cscript.exe execution from C:\\Windows\\TEMP\\ on we8105desk: identify script path/hash, parent process, user context, and child processes.",
+  "WmiPrvSE.exe concentration on we9748srv, we1864srv, and we5364srv: compare accounts, parent processes, and remote-caller patterns to distinguish administration from abuse.",
+  "rundll32.exe prevalence: analyze 376 rows for command-line and parent-process distribution to separate normal LOLBin use from suspicious execution.",
+  "Splunk forwarder skew: rebuild image and host baselines excluding monitoring agents so rare process activity is not masked.",
+  "Low-volume host tail: characterize hosts beyond the top 50 groups to find under-baselined systems with unusual process creation.",
+  "Cross-telemetry validation for escalated hosts: pull network, file, registry, authentication, and endpoint-security data to confirm execution outcome and lateral movement.",
+  "Event_id=1 sparsity: establish a longer-window WmiPrvSE baseline because four rows in one week are insufficient for frequency-based detection."
+]
