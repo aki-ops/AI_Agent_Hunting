@@ -15,7 +15,7 @@ cp .env.example .env              # rồi điền LLM_ENDPOINT, LLM_API_KEY, LLM
 Kiểm tra môi trường:
 
 ```bash
-.venv\Scripts\python.exe -m pytest tests -q     # kỳ vọng: 373 passed
+.venv\Scripts\python.exe -m pytest tests -q     # kỳ vọng: 377 passed
 .venv\Scripts\python.exe -m ruff check .
 ```
 

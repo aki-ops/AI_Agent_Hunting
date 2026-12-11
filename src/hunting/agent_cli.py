@@ -339,7 +339,9 @@ def main(argv: list[str] | None = None) -> int:
             llm, tools, hunt_type=args.hunt_type, max_steps_per_step=args.max_steps,
             state_file=state, trace_file=args.trace, skipped=args.skip,
             stop_before=args.stop_after, tool_timeout_s=args.tool_timeout,
-            budget_error=TokenBudgetExceeded,
+            budget_error=TokenBudgetExceeded, sample_rows=args.sample_rows,
+            max_tools_per_step=args.max_tools_per_step, require_grounding=args.require_grounding,
+            deadline_s=args.deadline or None,
         )
         result = peak.run(question)
         usage = _usage(args, llm)

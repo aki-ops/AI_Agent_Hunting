@@ -285,6 +285,48 @@ def test_a_step_can_ask_for_more_turns_than_the_run_default():
     assert seen  # the run still completes with a smaller default
 
 
+def test_the_run_limits_reach_the_inner_harness(monkeypatch):
+    import hunting.harness.peak as pk
+
+    captured: dict = {}
+    real = pk.Harness
+
+    class Spy(real):
+        def __init__(self, *args, **kwargs):
+            captured.update(kwargs)
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr(pk, "Harness", Spy)
+    PeakHarness(_scripted(HYPOTHESIS), TOOLS, sample_rows=3, max_tools_per_step=2,
+                require_grounding=False, deadline_s=30).run("q")
+    assert captured["sample_rows"] == 3 and captured["max_tools_per_step"] == 2
+    assert captured["require_grounding"] is False and captured["deadline_s"] == 30
+
+
+def test_resume_repairs_a_step_that_failed_last_time(tmp_path: Path):
+    state = tmp_path / "peak.json"
+    broken = {**HYPOTHESIS, "plan": {"queries": []}}
+    first = PeakHarness(_scripted(broken), TOOLS, state_file=state).run("q")
+    assert first.failed == ["plan"] and first.complete is False
+    assert first.to_dict()["failed"] == ["plan"]
+
+    second = PeakHarness(_scripted(HYPOTHESIS), TOOLS, state_file=state).run("q")
+    assert second.complete is True and "plan" in second.artifacts and not second.failed
+    assert "plan" not in second.errors
+
+
+def test_every_hunt_type_scopes_before_it_plans():
+    for hunt in HuntType:
+        names = [spec.step.value for spec in plan_for(hunt)]
+        assert names.index("scope_hunt") < names.index("plan")
+
+
+def test_a_hypothesis_hunt_reports_the_gaps_it_found():
+    table = {**HYPOTHESIS, "analyze": {**HYPOTHESIS["analyze"], "gaps": ["no process telemetry"]}}
+    result = PeakHarness(_scripted(table), TOOLS).run("q")
+    assert result.deliverables()["gaps"] == ["no process telemetry"]
+
+
 def test_the_act_phase_exists_for_every_hunt_type():
     for hunt in HuntType:
         phases = [spec.phase.value for spec in plan_for(hunt)]

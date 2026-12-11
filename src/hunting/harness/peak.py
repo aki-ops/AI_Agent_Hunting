@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
@@ -174,8 +175,9 @@ def _analyze() -> StepSpec:
     return StepSpec(
         PeakStep.ANALYZE, Phase.EXECUTE,
         "Decide what the evidence shows. A verdict other than inconclusive must rest on rows you actually saw; "
-        "an empty source is a data gap, not a clean result.",
-        {"verdict": _one_of(*VERDICTS), "summary": _str, "evidence": _list()}, tools=_READ_TOOLS, gated=True,
+        "an empty source is a data gap, not a clean result. List the gaps in `gaps`.",
+        {"verdict": _one_of(*VERDICTS), "summary": _str, "evidence": _list(), "gaps": _list()},
+        optional_fields=("gaps",), tools=_READ_TOOLS, gated=True,
     )
 
 
@@ -272,7 +274,7 @@ _PLANS: dict[HuntType, tuple[StepSpec, ...]] = {
         StepSpec(PeakStep.SELECT_ALGORITHMS, Phase.PREPARE,
                  "Choose the candidate algorithms and say what would make each fail here.",
                  {"algorithms": NON_EMPTY, "rationale": _str}, gated=True),
-        _plan(), _gather(),
+        _scope(), _plan(), _gather(),
         StepSpec(PeakStep.PREPROCESS_DATA, Phase.EXECUTE,
                  "Describe feature construction, normalisation and what it could distort.",
                  {"summary": _str, "caveats": _list()}),
@@ -338,6 +340,7 @@ class PeakResult:
     reviews: dict[str, dict[str, Any]] = field(default_factory=dict)
     errors: dict[str, list[str]] = field(default_factory=dict)
     skipped: list[str] = field(default_factory=list)
+    failed: list[str] = field(default_factory=list)
     turns: int = 0
 
     @property
@@ -356,7 +359,8 @@ class PeakResult:
             out["detections"] = self.artifacts["create_detections"].get("detections", [])
         if "re_add_to_backlog" in self.artifacts:
             out["backlog"] = self.artifacts["re_add_to_backlog"].get("topics", [])
-        if gaps := self.artifacts.get("gap_analysis", {}).get("gaps"):
+        if gaps := (self.artifacts.get("gap_analysis", {}).get("gaps")
+                    or self.artifacts.get("analyze", {}).get("gaps")):
             out["gaps"] = gaps
         if (escalation := self.artifacts.get("escalate")) and escalation.get("escalate"):
             out["escalation"] = escalation
@@ -365,8 +369,9 @@ class PeakResult:
     def to_dict(self) -> dict[str, Any]:
         return {
             "hunt_type": self.hunt_type, "stopped": self.stopped, "complete": self.complete,
-            "turns": self.turns, "skipped": self.skipped, "artifacts": self.artifacts,
-            "reviews": self.reviews, "errors": self.errors, "deliverables": self.deliverables(),
+            "turns": self.turns, "skipped": self.skipped, "failed": self.failed,
+            "artifacts": self.artifacts, "reviews": self.reviews, "errors": self.errors,
+            "deliverables": self.deliverables(),
         }
 
 
@@ -415,6 +420,10 @@ class PeakHarness:
         stop_before: tuple[str, ...] | list[str] = (),
         tool_timeout_s: float = 60.0,
         budget_error: type[BaseException] | None = None,
+        sample_rows: int = 10,
+        max_tools_per_step: int = 4,
+        require_grounding: bool | None = None,
+        deadline_s: float | None = None,
     ) -> None:
         self.llm = llm
         self.tools = list(tools)
@@ -427,6 +436,10 @@ class PeakHarness:
         self.stop_before = {str(item).lower() for item in stop_before}
         self.tool_timeout_s = tool_timeout_s
         self.budget_error = budget_error
+        self.sample_rows = sample_rows
+        self.max_tools_per_step = max_tools_per_step
+        self.require_grounding = require_grounding  # None = require it exactly on steps that have tools
+        self.deadline_s = deadline_s if deadline_s and deadline_s > 0 else None
 
     # -- state: a paused hunt continues, it is not restarted ---------------------------------
     def _load(self) -> dict[str, Any]:
@@ -445,8 +458,8 @@ class PeakHarness:
             self.state_file.parent.mkdir(parents=True, exist_ok=True)
             self.state_file.write_text(json.dumps({
                 "hunt_type": self.hunt_type.value, "cursor": cursor, "stopped": result.stopped,
-                "skipped": result.skipped, "turns": result.turns, "artifacts": result.artifacts,
-                "reviews": result.reviews, "errors": result.errors,
+                "skipped": result.skipped, "failed": result.failed, "turns": result.turns,
+                "artifacts": result.artifacts, "reviews": result.reviews, "errors": result.errors,
             }, ensure_ascii=False, indent=1), encoding="utf-8")
         except OSError:
             pass
@@ -518,7 +531,10 @@ class PeakHarness:
                 self.llm, self._tools_for(spec), system=self._system(spec),
                 max_steps=spec.max_steps or self.max_steps_per_step,
                 trace_file=self.trace_file, tool_timeout_s=self.tool_timeout_s,
-                require_grounding=bool(spec.tools), budget_error=self.budget_error,
+                require_grounding=(self.require_grounding if self.require_grounding is not None
+                                   else bool(spec.tools)),
+                budget_error=self.budget_error, sample_rows=self.sample_rows,
+                max_tools_per_step=self.max_tools_per_step, deadline_s=self.deadline_s,
             )
             try:
                 result = harness.run(task + (f"\n\nYOUR LAST ATTEMPT WAS REJECTED: {'; '.join(problems)}"
@@ -554,6 +570,27 @@ class PeakHarness:
         return artifact, review, [], 0
 
     # -- the process ------------------------------------------------------------------------
+    def _record(self, result: PeakResult, spec: StepSpec, question: str, artifacts: dict[str, Any]) -> None:
+        """Run one step and fold the outcome (artifact, review, error, failed list) into the result."""
+        artifact, problems, turns = self._run_step(spec, question, artifacts)
+        result.turns += turns
+        review = {"required": spec.gated, "decision": "", "reviewer": "", "note": ""}
+        if artifact is not None:
+            artifact, review, problems, extra = self._gate(spec, artifact, question, artifacts)
+            result.turns += extra
+            result.reviews[spec.step.value] = review
+
+        if artifact is None:
+            result.errors[spec.step.value] = problems
+            if spec.step.value not in result.failed:
+                result.failed.append(spec.step.value)
+            return
+        result.errors.pop(spec.step.value, None)
+        if spec.step.value in result.failed:
+            result.failed.remove(spec.step.value)
+        artifact["_meta"] = {"phase": spec.phase.value, "gated": spec.gated, "review": review}
+        result.artifacts[spec.step.value] = artifact
+
     def run(self, question: str) -> PeakResult:
         plan = [spec for spec in plan_for(self.hunt_type) if spec.step.value not in self.skipped]
         state = self._load()
@@ -561,9 +598,10 @@ class PeakHarness:
             hunt_type=self.hunt_type.value, stopped="complete",
             artifacts=dict(state.get("artifacts") or {}), reviews=dict(state.get("reviews") or {}),
             errors=dict(state.get("errors") or {}), skipped=list(state.get("skipped") or self.skipped),
-            turns=int(state.get("turns") or 0),
+            failed=list(state.get("failed") or []), turns=int(state.get("turns") or 0),
         )
         cursor = int(state.get("cursor") or 0)
+        started = time.monotonic()
 
         while cursor < len(plan):
             spec = plan[cursor]
@@ -571,22 +609,22 @@ class PeakHarness:
                 result.stopped = "paused"
                 self._save(result, cursor)
                 return result
+            if self.deadline_s is not None and time.monotonic() - started > self.deadline_s:
+                result.stopped = "deadline"
+                self._save(result, cursor)
+                return result
 
-            artifact, problems, turns = self._run_step(spec, question, result.artifacts)
-            result.turns += turns
-            if artifact is not None:
-                artifact, review, problems, extra = self._gate(spec, artifact, question, result.artifacts)
-                result.turns += extra
-                result.reviews[spec.step.value] = review
-
-            if artifact is None:
-                result.errors[spec.step.value] = problems
-            else:
-                result.errors.pop(spec.step.value, None)
-                artifact["_meta"] = {"phase": spec.phase.value, "gated": spec.gated, "review": review}
-                result.artifacts[spec.step.value] = artifact
-
+            self._record(result, spec, question, result.artifacts)
             cursor += 1
+            self._save(result, cursor)
+
+        # a resumed hunt repairs the steps that failed last time instead of skipping them
+        if state and result.failed:
+            for name in list(result.failed):
+                spec = next((item for item in plan if item.step.value == name), None)
+                if spec is not None:
+                    self._record(result, spec, question, result.artifacts)
+            result.stopped = "complete"
             self._save(result, cursor)
 
         return result
