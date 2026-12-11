@@ -268,6 +268,16 @@ def _contains_number(text: str, value: str) -> bool:
     return re.search(r"(?<!\d)" + re.escape(value) + r"(?!\d)", str(text or "").replace(",", "")) is not None
 
 
+def _quote_ok(quote: str, min_chars: int) -> bool:
+    """A citation must be distinctive: long enough, or carrying a number/identifier a reader can check."""
+    text = _norm_ws(quote)
+    return len(text) >= min_chars or bool(re.search(r"\d{2,}", text)) or bool(re.fullmatch(r"[a-z0-9_.-]{4,}", text))
+
+
+def _unverified(claims: list[str], texts: list[str]) -> list[str]:
+    return [value for value in claims if not any(_contains_number(text, value) for text in texts)]
+
+
 def check_grounding(
     evidence: Any,
     steps: list[Step],
@@ -275,6 +285,7 @@ def check_grounding(
     require_when_observed: bool = False,
     answer: str = "",
     question: str = "",
+    min_quote_chars: int = 8,
 ) -> tuple[list[dict[str, Any]], dict[str, Any], str]:
     """Verify final evidence citations against recorded tool observations.
 
@@ -301,7 +312,7 @@ def check_grounding(
     observation_texts = _observation_texts(steps)
     question_numbers = set(_number_claims(question))
     claims = [value for value in _number_claims(answer) if value not in question_numbers]
-    unverified = [value for value in claims if not any(_contains_number(text, value) for text in observation_texts)]
+    unverified = _unverified(claims, observation_texts)
     numbers = {"numbers_checked": len(claims), "numbers_unverified": unverified}
 
     if not obs_by_id:  # nothing was observed at this step, so there is nothing to cite
@@ -335,6 +346,9 @@ def check_grounding(
         if not quote:
             errors.append(f"evidence[{idx}] is missing a non-empty quote")
             continue
+        if not _quote_ok(quote, min_quote_chars):
+            errors.append(f"evidence[{idx}] quote {quote!r} is too short to check; cite a distinctive fragment")
+            continue
         target_obs: str | None = None
         if obs_id:
             target_obs = obs_by_id.get(obs_id)
@@ -356,6 +370,10 @@ def check_grounding(
         normalized.append({"obs_id": obs_id or f"s{step_num}", "quote": quote})
 
     report = {"checked": True, "grounded": not errors, "citations": len(normalized), "errors": errors, **numbers}
+    cited = [obs_by_id[item["obs_id"]] for item in normalized if item["obs_id"] in obs_by_id]
+    if cited:  # a number is checked against what the answer actually cited, not against any observation
+        numbers = {"numbers_checked": len(claims), "numbers_unverified": _unverified(claims, cited)}
+        report.update(numbers)
     return normalized, report, "; ".join(errors)
 
 
@@ -408,6 +426,7 @@ class Harness:
         max_tools_per_step: int = MAX_TOOLS_PER_STEP,
         require_grounding: bool = False,
         deadline_s: float | None = None,
+        min_quote_chars: int = 8,
     ) -> None:
         self.llm = llm
         self._llm_accepts_system = _accepts_kwarg(llm, "system")
@@ -427,6 +446,7 @@ class Harness:
         self.state_file = Path(state_file) if state_file else None
         self.max_tools_per_step = max(1, max_tools_per_step)
         self.require_grounding = require_grounding
+        self.min_quote_chars = max(1, min_quote_chars)
         # The harness does not import the LLM layer, so the caller names the exception that means "spent budget";
         # it then stops as "budget" instead of the generic "llm_error".
         self.budget_error = budget_error
@@ -766,7 +786,7 @@ class Harness:
                 if step.tool is None:
                     normalized_ev, grounding_report, ev_complaint = check_grounding(
                         step.evidence, steps, require_when_observed=self.require_grounding,
-                        answer=step.observation, question=task,
+                        answer=step.observation, question=task, min_quote_chars=self.min_quote_chars,
                     )
                     if ev_complaint:
                         complaint = ev_complaint

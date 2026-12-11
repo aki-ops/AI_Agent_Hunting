@@ -165,7 +165,7 @@ Mô-đun `report.py` dựng báo cáo Markdown bằng tiếng Việt với các 
 
 ## 5.9. Kiểm thử
 
-Bộ kiểm thử gồm 381 bài trên 18 tệp, tất cả chạy được và đều đạt (sau khi gỡ adapter Splunk không còn bài nào bị bỏ qua); mã kiểm tra tĩnh `ruff` không báo lỗi. Các bài của pipeline PoC (`tests/unit/test_pipeline.py`, `tests/unit/test_scope_and_caps.py` và `tests/unit/test_llm_ops.py`) kiểm tra:
+Bộ kiểm thử gồm 388 bài trên 19 tệp, tất cả chạy được và đều đạt (sau khi gỡ adapter Splunk không còn bài nào bị bỏ qua); mã kiểm tra tĩnh `ruff` không báo lỗi. Các bài của pipeline PoC (`tests/unit/test_pipeline.py`, `tests/unit/test_scope_and_caps.py` và `tests/unit/test_llm_ops.py`) kiểm tra:
 
 - **Luật khuyến nghị:** 11 tổ hợp tham số (bằng chứng × judge) ứng với bảng luật; chuỗi một phần không escalate dù judge tin cậy cao; trần độ tin cậy khi chưa có bước kiểm tra kết quả và mở trần khi có.
 - **Rỗng không thành sạch:** thiếu nguồn cho `COLLECT_DATA_THEN_RERUN` với câu cảnh báo.

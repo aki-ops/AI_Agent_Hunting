@@ -453,6 +453,7 @@ class PeakHarness:
         max_tools_per_step: int = 4,
         require_grounding: bool | None = None,
         deadline_s: float | None = None,
+        knowledge: Any = None,
     ) -> None:
         self.llm = llm
         self.tools = list(tools)
@@ -469,6 +470,7 @@ class PeakHarness:
         self.max_tools_per_step = max_tools_per_step
         self.require_grounding = require_grounding  # None = require it exactly on steps that have tools
         self.deadline_s = deadline_s if deadline_s and deadline_s > 0 else None
+        self.knowledge = knowledge  # KnowledgeStore or None; duck-typed to keep the harness layer independent
         self._steps: list[Any] = []
         self._grounding: dict[str, Any] = {"checked": False, "grounded": True, "citations": 0}
 
@@ -518,9 +520,11 @@ class PeakHarness:
         )
 
     def _task(self, spec: StepSpec, question: str, artifacts: dict[str, Any]) -> str:
+        known = self.knowledge.retrieve(spec.step.value, self.hunt_type.value) if self.knowledge else ""
         return (
             f"HUNT QUESTION\n{question.strip()}\n\n"
-            f"PEAK ARTIFACTS SO FAR (knowledge from earlier steps)\n{_artifact_text(artifacts)}\n\n"
+            + (f"KNOWLEDGE FROM EARLIER HUNTS\n{known}\n\n" if known else "")
+            + f"PEAK ARTIFACTS SO FAR (knowledge from earlier steps)\n{_artifact_text(artifacts)}\n\n"
             f"PEAK STEP: {spec.step.value}\nProduce the artifact for this step."
         )
 
@@ -689,6 +693,8 @@ class PeakHarness:
             result.stopped = "complete"
             self._save(result, cursor)
 
+        if self.knowledge is not None and result.stopped == "complete":
+            self.knowledge.record(result, question)
         return result
 
 

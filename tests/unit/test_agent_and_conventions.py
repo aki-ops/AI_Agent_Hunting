@@ -148,6 +148,21 @@ def test_the_tools_describe_before_querying(adapter: CdbAdapter):
     assert counted["groups"] == [{"value": "1", "rows": 2}]
 
 
+def test_strict_redaction_masks_command_lines_and_paths():
+    from hunting.redact import Redactor
+
+    rows = [{"cmdline": "powershell -enc AAA", "file_path": "C:\\secret\\x.txt"}]
+    loose = Redactor()
+    loose.learn_rows(rows)
+    assert "AAA" in loose.mask("ran powershell -enc AAA on C:\\secret\\x.txt")
+
+    strict = Redactor(mask_text=True)
+    strict.learn_rows(rows)
+    masked = strict.mask("ran powershell -enc AAA on C:\\secret\\x.txt")
+    assert "AAA" not in masked and "secret" not in masked
+    assert strict.unmask(masked) == "ran powershell -enc AAA on C:\\secret\\x.txt"
+
+
 def test_a_query_without_a_time_window_is_refused(adapter: CdbAdapter):
     """A hunt must be bounded in time; the tool says so instead of scanning the whole table."""
     from hunting.harness import ToolError

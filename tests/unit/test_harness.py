@@ -375,6 +375,31 @@ def test_a_fake_opening_tag_is_escaped_too():
     assert "&lt;untrusted_observation" in wrapped
 
 
+def test_a_too_short_quote_is_rejected():
+    llm = Scripted(
+        '{"thought": "q", "tool": "now", "args": {}}',
+        '{"thought": "x", "final": "ok", "evidence": [{"obs_id": "s1_c1", "quote": "2"}]}',
+        '{"thought": "x", "final": "ok", "evidence": [{"obs_id": "s1_c1", "quote": "2026-11-23"}]}',
+    )
+    result = Harness(llm, [_clock()], attempts=2, require_grounding=True).run("t")
+    assert result.stopped == "final"
+    assert "too short" in llm.prompts[2]
+    assert result.evidence == [{"obs_id": "s1_c1", "quote": "2026-11-23"}]
+
+
+def test_a_number_is_checked_against_the_cited_observation():
+    """10 appears in step 1 but the answer cites step 2, so 10 is reported as unverified."""
+    llm = Scripted(
+        '{"thought": "a", "tool": "ten", "args": {}}',
+        '{"thought": "b", "tool": "ninetynine", "args": {}}',
+        '{"thought": "c", "final": "there are 10 rows", '
+        '"evidence": [{"obs_id": "s2_c1", "quote": "rows 99"}]}',
+    )
+    tools = [Tool("ten", "Ten.", {}, lambda args: "rows 10"), Tool("ninetynine", "Ninety-nine.", {}, lambda args: "rows 99")]
+    result = Harness(llm, tools, require_grounding=True).run("t")
+    assert result.grounding["numbers_unverified"] == ["10"]
+
+
 def test_require_grounding_rejects_final_without_evidence_after_observation():
     llm = Scripted(
         '{"thought": "check", "tool": "now", "args": {}}',

@@ -15,7 +15,7 @@ cp .env.example .env              # rồi điền LLM_ENDPOINT, LLM_API_KEY, LLM
 Kiểm tra môi trường:
 
 ```bash
-.venv\Scripts\python.exe -m pytest tests -q     # kỳ vọng: 381 passed
+.venv\Scripts\python.exe -m pytest tests -q     # kỳ vọng: 388 passed
 .venv\Scripts\python.exe -m ruff check .
 ```
 
@@ -145,6 +145,8 @@ Kỳ vọng: `20 rules, 0 FAIL`. WARN là ghi chú chất lượng, không phả
 | `--max-tools-per-step` | 4 | số lời gọi tool trong một bước; model gửi `{"tools": [...]}` |
 | `--redact` | tắt | che host/user/IP trước khi gửi model: học host/user phân biệt từ DB ngay trước prompt đầu (thêm ~3s trên CDB 4,4M dòng), rồi học thêm từ mọi dòng tool trả về; mọi IPv4/IPv6, email và MAC đều bị mask, kể cả trong cmdline |
 | `--redact-domains` | tắt | như `--redact` và che thêm cột `domain` (học trước prompt đầu); dùng khi chính tên miền là dữ liệu nhạy cảm, vì che tên miền làm mất tín hiệu săn |
+| `--redact-strict` | tắt | như `--redact` và che thêm **cả dòng lệnh và đường dẫn tệp** học từ các dòng tool; mất chữ model cần đọc, nên chỉ dùng khi dữ liệu phải ra ngoài |
+| `--knowledge DIR` | `artifacts/knowledge` | kho tri thức giữa các hunt: `huntbook.jsonl`, `backlog.jsonl`, `detections.jsonl`, `data_dictionary.jsonl`; bước chọn chủ đề đọc backlog, bước tạo detection đọc thư viện để khỏi trùng |
 | `--no-grounding` | tắt (tức đang bật grounding) | không bắt `final` phải kèm `evidence`; chỉ dùng khi thử nghiệm |
 | `--trace` | `artifacts/traces/agent.jsonl` | trace từng bước và từng lời gọi tool; mỗi dòng có `run_id` |
 | `--out` | `artifacts/agent/<thời gian>` | nơi ghi `transcript.md` + `result.json` (có `run_id`, `evidence`, `grounding`) |

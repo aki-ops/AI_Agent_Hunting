@@ -32,8 +32,9 @@ _IPV4 = re.compile(r"(?<!\d)(?<!\d\.)(?:\d{1,3}\.){3}\d{1,3}(?!\d)(?!\.\d)")
 _IPV6 = re.compile(r"(?<![:.\w])(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}(?![:.\w])")
 _EMAIL = re.compile(r"(?<![\w.+-])[\w.+-]+@(?:[\w-]+\.)+[A-Za-z]{2,}(?![\w-])")
 _MAC = re.compile(r"(?<![0-9A-Fa-f:])(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}(?![0-9A-Fa-f:])")
-_TOKEN = re.compile(r"<?\b(HOST|USER|IP|EMAIL|DOMAIN|MAC)_(\d+)\b>?")
-_FIELD_KIND = {"host": "HOST", "user": "USER", "ip": "IP", "domain": "DOMAIN"}
+_TOKEN = re.compile(r"<?\b(HOST|USER|IP|EMAIL|DOMAIN|MAC|CMD|PATH)_(\d+)\b>?")
+_FIELD_KIND = {"host": "HOST", "user": "USER", "ip": "IP", "domain": "DOMAIN",
+               "cmdline": "CMD", "file_path": "PATH"}
 _SKIP = {"", "-", "n/a", "none", "null", "unknown", "system", "local service", "network service", "localhost"}
 
 
@@ -49,8 +50,9 @@ def _valid_ipv6(text: str) -> bool:
 
 
 class Redactor:
-    def __init__(self, *, mask_domains: bool = False) -> None:
+    def __init__(self, *, mask_domains: bool = False, mask_text: bool = False) -> None:
         self.mask_domains = mask_domains
+        self.mask_text = mask_text  # strict: also mask command lines and file paths learned from rows
         self._token_for: dict[str, str] = {}  # lower-cased real value -> token
         self._real_for: dict[str, str] = {}  # token -> first-seen real value
         self._counter: dict[str, int] = {}
@@ -84,6 +86,8 @@ class Redactor:
         for row in rows or []:
             for field in _FIELD_KIND:
                 if field == "domain" and not self.mask_domains:
+                    continue
+                if field in ("cmdline", "file_path") and not self.mask_text:
                     continue
                 self.learn_values(field, [row.get(field)])
 

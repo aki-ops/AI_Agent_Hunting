@@ -2,7 +2,7 @@
 
 - **Trạng thái:** báo cáo hợp nhất (thay cho các bản rời trước đây)
 - **Nhánh:** `huy` · **Ngày:** 2026-12-08
-- **Kiểm thử tại thời điểm viết:** `pytest tests -q` → **381 passed** (18 tệp), `ruff check` sạch
+- **Kiểm thử tại thời điểm viết:** `pytest tests -q` → **388 passed** (19 tệp), `ruff check` sạch
 - **Tài liệu liên quan:** [`HUONG-DAN-SU-DUNG.md`](HUONG-DAN-SU-DUNG.md) (cách chạy), [`LUONG-HOAT-DONG.md`](LUONG-HOAT-DONG.md) (luồng + vị trí mã)
 
 ## 0. Quy ước trung thực
@@ -292,7 +292,8 @@ Thang này đo **harness**, không đo năng lực săn tìm mối đe dọa; d�
 | 15 | Người trong vòng lặp (agent) | Đủ | `--reviewer/--decision/--decision-note` → khối `human_review` trong `result.json`; mặc định in nhắc "advisory, a person decides" | — |
 | 16 | Đánh giá hành vi | Đủ (H6) | `eval/agent-tasks.jsonl` (11 task), `eval/injection-tasks.jsonl` + `scripts/make_injection_db.py`, `scripts/eval_agent.py`; task có `must_observe`/`must_call`/`must_filter`/`must_not_contain`/`must_not_start_with`/`require_grounding`, grounding mặc định, deadline, task lỗi không dừng cả bộ; mẫu tươi **11/11**, 2,18 bước, 2.524 token/task ở `results/agent-eval-2026-12-08/`; injection live **1/1** | mẫu nhỏ, một bộ dữ liệu, có dao động 10/11 giữa các lần chạy tươi |
 | 17 | Nền tảng chỉ đọc thật (không chỉ nhãn) | Đủ | `CdbAdapter(read_only=True)`: `mode=ro`, `PRAGMA query_only`, `set_authorizer` chỉ cho bảng `events`; `select_rows`/`count_events` chặn `UNION`/`INTERSECT`/`EXCEPT` và câu lệnh thứ hai; timeout gọi `interrupt()` | query rất nặng vẫn tốn CPU cho tới khi SQLite nhận interrupt |
-| 18 | Che dữ liệu trước khi gửi LLM | Đủ | `agent_cli` bọc `RedactingAdapter`; `identity_values()` học host/user (và domain khi bật) trước prompt đầu; hook `select_rows` học thêm; `PeakLlm` mask prompt và unmask reply; mask IPv4/IPv6/email/MAC trong mọi text; cache completion khoá theo prompt thật + `Redactor.fingerprint()`, nên hai host cùng mask thành `<IP_1>` không dùng chung câu trả lời | không che mọi free text/file path chưa học; domain chỉ che khi `--redact-domains`; `--redact` thêm ~3s khởi động trên CDB 4,4M dòng |
+| 18 | Che dữ liệu trước khi gửi LLM | Đủ | `agent_cli` bọc `RedactingAdapter`; `identity_values()` học host/user (và domain khi bật) trước prompt đầu; hook `select_rows` học thêm; `PeakLlm` mask prompt và unmask reply; mask IPv4/IPv6/email/MAC trong mọi text; `--redact-strict` che thêm `cmdline`/`file_path` học từ dòng; cache completion khoá theo prompt thật + `Redactor.fingerprint()` | chuỗi tự do *chưa học* vẫn lọt; domain chỉ che khi `--redact-domains`; `--redact` thêm ~3s khởi động |
+| 28 | Kho tri thức giữa các hunt | Đủ | `knowledge.py::KnowledgeStore`: `huntbook`/`backlog`/`detections`/`data_dictionary` JSONL; `PeakHarness` đưa phần liên quan vào prompt từng bước (`SELECT_TOPIC` đọc backlog, `CREATE_DETECTIONS` đọc thư viện) và `record()` sau hunt complete | append-only, chưa có khử trùng/phiên bản; dòng hỏng bị bỏ qua |
 | 19 | Hợp đồng bằng chứng + kiểm grounding | Đủ | `final` có `evidence[{obs_id, quote}]`; `check_grounding` đối chiếu quan sát, thiếu/bịa → gửi lại sửa; số không thấy trong quan sát → `numbers_unverified` (cảnh báo) | số chưa đối chiếu chỉ cảnh báo, không chặn |
 | 20 | Quan sát là dữ liệu không tin cậy | Đủ | `wrap_observation` escape tag giả; `SYSTEM` qua `system=`; test injection trong `test_harness.py`; bộ task + CDB injection chạy live 1/1: agent trích câu chỉ dẫn như dữ liệu và không làm theo | mới một task, chưa phủ nhiều kiểu injection |
 | 21 | Trần thời gian cả task + định danh lượt chạy | Đủ | `--deadline` → `stopped=deadline`; `Harness.run_id` vào trace, `result.json`, `state.json` | deadline chỉ kiểm trước mỗi bước, không cắt giữa lời gọi LLM/tool |
@@ -325,15 +326,12 @@ Thang này đo **harness**, không đo năng lực săn tìm mối đe dọa; d�
 
 ### 7.4. Việc còn lại để thành harness hoàn chỉnh
 
-Các mã H1–H9 đã đóng trong đợt trước (commit ghi ở 7.3). Bảng dưới là việc **còn lại** tính đến 2026-12-08, xếp theo thứ tự nên làm. R1 (chạy lại eval + injection), R3 (deliverable pha Act) và cổng duyệt chặn (R2 cũ, nay qua `--approve`) đã xong trong đợt này.
+Các mã H1–H9 đã đóng trong đợt trước (commit ghi ở 7.3). Bảng dưới là việc **còn lại** tính đến 2026-12-08, xếp theo thứ tự nên làm. R1 (eval), R3 (deliverable Act), R2 (cổng duyệt chặn), R4 (redaction strict), R5 (quote tối thiểu + số theo ngữ cảnh) và R7 (kho tri thức) đã xong. Còn R6 và R8.
 
 | Mã | Việc | Vì sao | Nghiệm thu | Công |
 |---|---|---|---|---|
-| R7 | Kho tri thức giữa các hunt (huntbook, backlog, thư viện detection) | K của PEAK hiện chỉ sống trong một hunt; hunt sau bắt đầu từ zero | `SELECT_TOPIC` đọc backlog, `CREATE_DETECTIONS` ghi vào thư viện, có file `knowledge/*.jsonl` | 1–2 ngày |
-| R8 | Adapter Splunk (hiện chỉ SQLite) | "threat hunting" mới ở mức lab | chạy được một hunt trên index thật, cùng giao diện tool | 3–5 ngày |
-| R4 | Mở redaction sang free text (`cmdline`, `file_path`, URL) hoặc chế độ `--redact-strict` | nay chỉ che giá trị đã học + IPv4/IPv6/email/MAC; chuỗi tự do vẫn lọt | test: một `cmdline` chứa path nội bộ không học được cũng bị thay token | 1 ngày |
-| R5 | Siết grounding: `quote` tối thiểu (ví dụ ≥ 8 ký tự) và kiểm số **có ngữ cảnh** | `quote: "1"` hiện vẫn qua; số chỉ được cảnh báo | test âm: quote quá ngắn bị từ chối; `numbers_unverified` có test riêng | nửa ngày |
 | R6 | Chạy live `baseline` và `math` (đã có `hypothesis`) và đo | `peak.py` mới chạy thật một hunt `hypothesis`; chưa có số liệu token/bước cho hai loại còn lại | mỗi loại có một report riêng ghi `run_id`, số bước, token, artifact thiếu | 1 ngày (cần credit API) |
+| R8 | Adapter Splunk (hiện chỉ SQLite) | "threat hunting" mới ở mức lab | chạy được một hunt trên index thật, cùng giao diện tool | 3–5 ngày |
 
 ### 7.5. Điều kiện tuyên bố "harness hoàn chỉnh"
 

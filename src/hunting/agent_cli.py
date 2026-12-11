@@ -19,6 +19,7 @@ from typing import Any
 from hunting.adapters.cdb_adapter import CdbAdapter
 from hunting.console import force_utf8_console
 from hunting.harness import Decision, Harness, HarnessError, HarnessResult, PeakHarness, PeakResult
+from hunting.knowledge import KnowledgeStore
 from hunting.llm import METER, LlmUnavailable, TokenBudgetExceeded, build_llm
 from hunting.redact import RedactingAdapter, Redactor
 from hunting.tools import telemetry_tools
@@ -46,6 +47,9 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--redact", action="store_true", help="mask host/user/IP/email/MAC before they leave for the model")
     p.add_argument("--redact-domains", action="store_true",
                    help="also mask domain names (implies --redact); use when the domain itself is sensitive")
+    p.add_argument("--redact-strict", action="store_true",
+                   help="also mask command lines and file paths learned from rows (implies --redact); loses text "
+                        "the model may need, so prefer a local model when you can")
     p.add_argument("--trace", default="artifacts/traces/agent.jsonl", help="trace file for steps and tool calls")
     p.add_argument("--out", help="output directory [default: artifacts/agent/<UTC time>]")
     p.add_argument("--resume", action="store_true",
@@ -68,6 +72,8 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--approve", metavar="FILE",
                    help="JSON decisions per step ({step: {decision, reviewer, note}}); a gated step with no "
                         "decision pauses the hunt until the file says approved/edited/rejected")
+    p.add_argument("--knowledge", default="artifacts/knowledge", metavar="DIR",
+                   help="huntbook/backlog/detections kept between hunts [default: artifacts/knowledge]")
     return p
 
 
@@ -312,7 +318,8 @@ def main(argv: list[str] | None = None) -> int:
         adapter: Any = CdbAdapter(str(db), read_only=True)
     except TypeError:  # tests may monkeypatch CdbAdapter with a 1-arg factory
         adapter = CdbAdapter(str(db))
-    redactor = Redactor(mask_domains=args.redact_domains) if (args.redact or args.redact_domains) else None
+    redactor = (Redactor(mask_domains=args.redact_domains, mask_text=args.redact_strict)
+                if (args.redact or args.redact_domains or args.redact_strict) else None)
     if redactor is not None:
         adapter = RedactingAdapter(adapter, redactor)
         _learn_identity_scope(adapter, redactor, include_domains=args.redact_domains)
@@ -323,8 +330,9 @@ def main(argv: list[str] | None = None) -> int:
         return 3
     if redactor is not None and not getattr(getattr(llm, "settings", None), "is_local", False):
         domains = "domains, " if args.redact_domains else ""
-        print(f"[!] --redact masks host/user/IP/email/MAC {domains}learned from tool rows; arbitrary command-line "
-              "text and file paths are still sent. Use a local model or --offline for data that must not leave.",
+        strict = "command lines and file paths, " if args.redact_strict else ""
+        print(f"[!] --redact masks host/user/IP/email/MAC {domains}{strict}learned from tool rows; arbitrary text "
+              "not seen in a row is still sent. Use a local model or --offline for data that must not leave.",
               file=sys.stderr)
 
     review = _review(args)
@@ -372,6 +380,7 @@ def main(argv: list[str] | None = None) -> int:
             budget_error=TokenBudgetExceeded, sample_rows=args.sample_rows,
             max_tools_per_step=args.max_tools_per_step, require_grounding=args.require_grounding,
             deadline_s=args.deadline or None, approve=approve,
+            knowledge=KnowledgeStore(args.knowledge),
         )
         result = peak.run(question)
         usage = _usage(args, llm)
